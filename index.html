@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en" class="dark scroll-smooth">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sp1ng — Holiday Scripting &amp; Dev Portfolio</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        pineDark: '#060d0b',
+                        pineCard: '#0c1815',
+                        crimsonAccent: '#e11d48',
+                        emeraldFestive: '#10b981',
+                        goldWarm: '#fbbf24',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-pineDark text-slate-100 font-sans antialiased selection:bg-rose-500 selection:text-white min-h-screen flex flex-col justify-between relative overflow-x-hidden">
+
+    <!-- Ambient Festive Glow Orbs -->
+    <div class="fixed inset-0 pointer-events-none z-0 overflow-hidden" aria-hidden="true">
+        <div class="absolute -top-32 -left-24 w-96 h-96 rounded-full bg-emerald-600/15 blur-3xl"></div>
+        <div class="absolute top-1/3 -right-24 w-96 h-96 rounded-full bg-rose-600/15 blur-3xl"></div>
+        <div class="absolute -bottom-32 left-1/3 w-96 h-96 rounded-full bg-amber-500/10 blur-3xl"></div>
+    </div>
+
+    <!-- Interactive Falling Snow Canvas -->
+    <canvas id="snow-canvas" class="fixed inset-0 w-full h-full pointer-events-none z-10"></canvas>
+
+    <!-- Sleek Frosted Glass Navigation Bar -->
+    <header class="sticky top-0 z-40 w-full backdrop-blur-xl bg-pineDark/80 border-b border-emerald-500/20">
+        <div class="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+            <a href="#" class="flex items-center gap-2.5 group">
+                <span class="w-8 h-8 rounded-xl bg-gradient-to-br from-rose-600 to-emerald-600 flex items-center justify-center shadow-lg shadow-rose-950/50 text-white">
+                    <!-- Snowflake Emblem -->
+                    <svg class="w-4 h-4 group-hover:rotate-90 transition-transform duration-500" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 2v20M2 12h20m-3.07-7.07L4.93 19.07m14.14 0L4.93 4.93"/>
+                    </svg>
+                </span>
+                <span class="font-bold text-lg tracking-tight text-white">Sp1ng</span>
+                <span class="hidden xs:inline-block px-2 py-0.5 rounded-full text-[11px] font-mono bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                    Winter Edition
+                </span>
+            </a>
+
+            <div class="flex items-center gap-2 sm:gap-4">
+                <nav class="hidden sm:flex items-center gap-5 text-sm font-medium text-slate-300">
+                    <a href="#about" class="hover:text-emerald-400 transition-colors">About</a>
+                    <a href="#skills" class="hover:text-rose-400 transition-colors">Skills</a>
+                    <a href="#socials" class="hover:text-amber-300 transition-colors">Socials</a>
+                </nav>
+
+                <!-- Toggle Snowfall Intensity Button -->
+                <button id="snow-toggle" type="button"
+                        class="px-3 py-1.5 rounded-xl bg-pineCard/90 hover:bg-emerald-950/70 border border-emerald-500/30 hover:border-amber-400/50 text-xs font-mono text-emerald-200 transition-all flex items-center gap-1.5 shadow-sm active:scale-95">
+                    <svg class="w-3.5 h-3.5 text-amber-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v18m9-9H3m15.364-6.364L5.636 18.364m12.728 0L5.636 5.636"/>
+                    </svg>
+                    <span id="snow-mode-label">Snow: Cozy</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Centered Card Container -->
+    <main class="relative z-20 max-w-4xl w-full mx-auto px-4 sm:px-6 py-10 sm:py-14 space-y-8">
+
+        <!-- 1. Hero & Bio Card -->
+        <section id="about" class="p-6 sm:p-9 rounded-3xl bg-pineCard/80 backdrop-blur-xl border border-emerald-500/20 shadow-2xl shadow-black/50 space-y-6 relative overflow-hidden">
+            <!-- Subtle Festive Top Accent Bar -->
+            <div class="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-500"></div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-mono font-medium">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                    <span>Focused Primarily on Scripting</span>
+                </div>
+                <span class="text-xs font-mono text-amber-300/90 flex items-center gap-1.5">
+                    <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20">
+                        <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"/>
+                    </svg>
+                    Season's Greetings
+                </span>
+            </div>
+
+            <div class="space-y-4">
+                <h1 class="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
+                    Hey, I'm <span class="bg-gradient-to-r from-rose-400 via-amber-300 to-emerald-400 bg-clip-text text-transparent">Sp1ng</span>.
+                </h1>
+                <p class="text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl">
+                    I mainly do <span class="text-emerald-400 font-semibold">scripting</span>—building fast shell automation, clean web markup, JavaScript utilities, and low-level C code.
+                </p>
+            </div>
+
+            <!-- Roblox Filtering Enabled Stance Callout -->
+            <div class="p-4 sm:p-5 rounded-2xl bg-rose-950/35 border border-rose-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex items-start gap-3.5">
+                    <div class="p-2.5 rounded-xl bg-rose-500/20 text-rose-400 shrink-0 mt-0.5">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 class="text-sm sm:text-base font-bold text-rose-200">
+                            I do not like Roblox's Filtering Enabled (FE)
+                        </h2>
+                        <p class="text-xs sm:text-sm text-rose-200/80 mt-0.5 leading-relaxed">
+                            Filtering Enabled locked down classic client-side creativity and ruined the freedom that made old-school Roblox scripting legendary.
+                        </p>
+                    </div>
+                </div>
+                <span class="self-start sm:self-center px-3 py-1 rounded-lg bg-rose-500/20 border border-rose-400/30 font-mono text-xs font-bold text-rose-300 shrink-0">
+                    FE = OFF
+                </span>
+            </div>
+        </section>
+
+        <!-- 2. Unified Skills Section (All 5 Languages Together) -->
+        <section id="skills" class="p-6 sm:p-9 rounded-3xl bg-pineCard/80 backdrop-blur-xl border border-emerald-500/20 shadow-2xl shadow-black/50 space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-emerald-500/15 pb-4">
+                <div>
+                    <span class="text-xs font-mono uppercase tracking-wider text-amber-300">Technical Arsenal</span>
+                    <h2 class="text-2xl sm:text-3xl font-bold text-white mt-0.5">Skills &amp; Languages</h2>
+                </div>
+                <p class="text-xs sm:text-sm font-mono text-slate-400">All core proficiencies in one place</p>
+            </div>
+
+            <!-- Single Unified Skills List -->
+            <div class="space-y-5">
+                <!-- HTML: 100% -->
+                <div class="group p-4 rounded-2xl bg-pineDark/70 border border-emerald-500/15 hover:border-emerald-400/50 transition-all space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+                            <span class="font-bold text-white text-base">HTML</span>
+                            <span class="text-xs font-mono text-slate-400 hidden sm:inline">• Markup &amp; Structure</span>
+                        </div>
+                        <span class="font-mono font-bold text-emerald-400 text-base">100%</span>
+                    </div>
+                    <div class="w-full h-3 rounded-full bg-slate-900/90 p-0.5 border border-emerald-500/20 overflow-hidden">
+                        <div class="skill-bar h-full rounded-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-amber-300 transition-all duration-1000 ease-out" style="width: 0%" data-target="100%"></div>
+                    </div>
+                </div>
+
+                <!-- Bash: 99% -->
+                <div class="group p-4 rounded-2xl bg-pineDark/70 border border-emerald-500/15 hover:border-rose-400/50 transition-all space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-rose-400 shadow-[0_0_8px_#fb7185]"></span>
+                            <span class="font-bold text-white text-base">Bash</span>
+                            <span class="text-xs font-mono text-slate-400 hidden sm:inline">• Shell Scripting</span>
+                        </div>
+                        <span class="font-mono font-bold text-rose-400 text-base">99%</span>
+                    </div>
+                    <div class="w-full h-3 rounded-full bg-slate-900/90 p-0.5 border border-rose-500/20 overflow-hidden">
+                        <div class="skill-bar h-full rounded-full bg-gradient-to-r from-rose-600 via-rose-400 to-amber-300 transition-all duration-1000 ease-out" style="width: 0%" data-target="99%"></div>
+                    </div>
+                </div>
+
+                <!-- C: 93% -->
+                <div class="group p-4 rounded-2xl bg-pineDark/70 border border-emerald-500/15 hover:border-amber-400/50 transition-all space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d]"></span>
+                            <span class="font-bold text-white text-base">C</span>
+                            <span class="text-xs font-mono text-slate-400 hidden sm:inline">• Low-Level &amp; Systems</span>
+                        </div>
+                        <span class="font-mono font-bold text-amber-300 text-base">93%</span>
+                    </div>
+                    <div class="w-full h-3 rounded-full bg-slate-900/90 p-0.5 border border-amber-400/20 overflow-hidden">
+                        <div class="skill-bar h-full rounded-full bg-gradient-to-r from-amber-500 via-amber-300 to-emerald-400 transition-all duration-1000 ease-out" style="width: 0%" data-target="93%"></div>
+                    </div>
+                </div>
+
+                <!-- JavaScript (JS): 80% -->
+                <div class="group p-4 rounded-2xl bg-pineDark/70 border border-emerald-500/15 hover:border-emerald-400/50 transition-all space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-teal-300 shadow-[0_0_8px_#5eead4]"></span>
+                            <span class="font-bold text-white text-base">JavaScript (JS)</span>
+                            <span class="text-xs font-mono text-slate-400 hidden sm:inline">• Web &amp; Runtime Scripting</span>
+                        </div>
+                        <span class="font-mono font-bold text-teal-300 text-base">80%</span>
+                    </div>
+                    <div class="w-full h-3 rounded-full bg-slate-900/90 p-0.5 border border-teal-400/20 overflow-hidden">
+                        <div class="skill-bar h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-rose-400 transition-all duration-1000 ease-out" style="width: 0%" data-target="80%"></div>
+                    </div>
+                </div>
+
+                <!-- Kotlin: 17% -->
+                <div class="group p-4 rounded-2xl bg-pineDark/70 border border-emerald-500/15 hover:border-rose-400/50 transition-all space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-rose-300 shadow-[0_0_8px_#fda4af]"></span>
+                            <span class="font-bold text-white text-base">Kotlin</span>
+                            <span class="text-xs font-mono text-slate-400 hidden sm:inline">• JVM Basics</span>
+                        </div>
+                        <span class="font-mono font-bold text-rose-300 text-base">17%</span>
+                    </div>
+                    <div class="w-full h-3 rounded-full bg-slate-900/90 p-0.5 border border-rose-400/20 overflow-hidden">
+                        <div class="skill-bar h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-300 transition-all duration-1000 ease-out" style="width: 0%" data-target="17%"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. Socials Section -->
+        <section id="socials" class="p-6 sm:p-9 rounded-3xl bg-pineCard/80 backdrop-blur-xl border border-emerald-500/20 shadow-2xl shadow-black/50 space-y-6">
+            <div>
+                <span class="text-xs font-mono uppercase tracking-wider text-rose-400">Connect</span>
+                <h2 class="text-2xl sm:text-3xl font-bold text-white mt-0.5">Find Me Online</h2>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
+                <!-- GitHub Link Card -->
+                <a href="https://github.com/sp1ngimsp1ng/" target="_blank" rel="noopener noreferrer"
+                   class="group p-6 rounded-2xl bg-pineDark/80 hover:bg-emerald-950/40 border border-emerald-500/20 hover:border-emerald-400 transition-all duration-300 flex flex-col items-center text-center gap-3 shadow-lg hover:-translate-y-1">
+                    <div class="w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 group-hover:bg-emerald-500/20 group-hover:scale-110 transition-all flex items-center justify-center text-white group-hover:text-emerald-300">
+                        <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path fill-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" clip-rule="evenodd" />
+                        </svg>
+                    </div>
+                    <div>
+                        <span class="block text-lg font-bold text-white group-hover:text-emerald-300 transition-colors">GitHub</span>
+                        <span class="block text-xs font-mono text-slate-400 mt-0.5">github.com/sp1ngimsp1ng/</span>
+                    </div>
+                </a>
+
+                <!-- YouTube Link Card -->
+                <a href="https://youtube.com/@scr1ptSp1ng/" target="_blank" rel="noopener noreferrer"
+                   class="group p-6 rounded-2xl bg-pineDark/80 hover:bg-rose-950/40 border border-rose-500/20 hover:border-rose-400 transition-all duration-300 flex flex-col items-center text-center gap-3 shadow-lg hover:-translate-y-1">
+                    <div class="w-14 h-14 rounded-2xl bg-rose-500/10 border border-rose-500/30 group-hover:bg-rose-500/20 group-hover:scale-110 transition-all flex items-center justify-center text-rose-500 group-hover:text-rose-400">
+                        <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path fill-rule="evenodd" d="M19.812 5.418c.861.23 1.538.907 1.768 1.768C21.998 8.746 22 12 22 12s0 3.255-.418 4.814a2.504 2.504 0 0 1-1.768 1.768c-1.56.419-7.814.419-7.814.419s-6.255 0-7.814-.419a2.505 2.505 0 0 1-1.768-1.768C2 15.255 2 12 2 12s0-3.255.417-4.814a2.507 2.507 0 0 1 1.768-1.768C5.744 5 11.998 5 11.998 5s6.255 0 7.814.418ZM15.194 12 10 15V9l5.194 3Z" clip-rule="evenodd" />
+                        </svg>
+                    </div>
+                    <div>
+                        <span class="block text-lg font-bold text-white group-hover:text-rose-300 transition-colors">YouTube</span>
+                        <span class="block text-xs font-mono text-slate-400 mt-0.5">youtube.com/@scr1ptSp1ng/</span>
+                    </div>
+                </a>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Clean Minimalist Sign-off (Zero Copyright Notices) -->
+    <footer class="relative z-20 border-t border-emerald-500/15 bg-pineDark/80 backdrop-blur-md py-6">
+        <div class="max-w-4xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs font-mono text-slate-400">
+            <span class="text-emerald-300/90">Sp1ng — Scripting &amp; Development</span>
+            <span>Happy Holidays &amp; Clean Scripts</span>
+        </div>
+    </footer>
+
+    <!-- Snowfall Particle Engine & Skill Bar Animation -->
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // 1. Animate Progress Bars Smoothly
+            const skillBars = document.querySelectorAll('.skill-bar');
+            setTimeout(() => {
+                skillBars.forEach(bar => {
+                    bar.style.width = bar.getAttribute('data-target');
+                });
+            }, 150);
+
+            // 2. Responsive Snowfall Canvas
+            const canvas = document.getElementById('snow-canvas');
+            const ctx = canvas.getContext('2d');
+            const toggleBtn = document.getElementById('snow-toggle');
+            const modeLabel = document.getElementById('snow-mode-label');
+
+            const snowModes = [
+                { name: 'Cozy', count: 55, speedMultiplier: 1 },
+                { name: 'Blizzard', count: 140, speedMultiplier: 1.8 },
+                { name: 'Off', count: 0, speedMultiplier: 0 }
+            ];
+            let currentModeIndex = 0;
+            let flakes = [];
+
+            function resizeCanvas() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+            }
+
+            function initFlakes() {
+                flakes = [];
+                const mode = snowModes[currentModeIndex];
+                for (let i = 0; i < mode.count; i++) {
+                    flakes.push({
+                        x: Math.random() * canvas.width,
+                        y: Math.random() * canvas.height,
+                        r: Math.random() * 2.8 + 1.2,
+                        speedY: (Math.random() * 0.9 + 0.4) * mode.speedMultiplier,
+                        speedX: (Math.random() - 0.5) * 0.6,
+                        opacity: Math.random() * 0.55 + 0.25
+                    });
+                }
+            }
+
+            function renderSnow() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                const mode = snowModes[currentModeIndex];
+
+                if (mode.count > 0) {
+                    for (let i = 0; i < flakes.length; i++) {
+                        const f = flakes[i];
+                        ctx.beginPath();
+                        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+                        ctx.fillStyle = `rgba(255, 255, 255, ${f.opacity})`;
+                        ctx.fill();
+
+                        f.y += f.speedY;
+                        f.x += f.speedX + Math.sin(f.y * 0.015) * 0.25;
+
+                        if (f.y > canvas.height + 5) {
+                            f.y = -5;
+                            f.x = Math.random() * canvas.width;
+                        }
+                        if (f.x > canvas.width + 5) f.x = -5;
+                        if (f.x < -5) f.x = canvas.width + 5;
+                    }
+                }
+                requestAnimationFrame(renderSnow);
+            }
+
+            toggleBtn.addEventListener('click', () => {
+                currentModeIndex = (currentModeIndex + 1) % snowModes.length;
+                modeLabel.textContent = `Snow: ${snowModes[currentModeIndex].name}`;
+                initFlakes();
+            });
+
+            window.addEventListener('resize', () => {
+                resizeCanvas();
+                initFlakes();
+            });
+
+            resizeCanvas();
+            initFlakes();
+            renderSnow();
+        });
+    </script>
+</body>
+</html>
