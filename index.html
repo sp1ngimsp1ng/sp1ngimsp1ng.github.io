@@ -25,6 +25,16 @@
                         crimsonAccent: '#e11d48',
                         emeraldFestive: '#10b981',
                         goldWarm: '#fbbf24',
+                    },
+                    animation: {
+                        'twinkle-slow': 'twinkle 2.4s infinite ease-in-out',
+                        'twinkle-fast': 'twinkle 1.6s infinite ease-in-out alternate',
+                    },
+                    keyframes: {
+                        twinkle: {
+                            '0%, 100%': { opacity: '1', transform: 'scale(1)' },
+                            '50%': { opacity: '0.35', transform: 'scale(0.85)' },
+                        }
                     }
                 }
             }
@@ -43,8 +53,26 @@
     <!-- Interactive Falling Snow Canvas -->
     <canvas id="snow-canvas" class="fixed inset-0 w-full h-full pointer-events-none z-10"></canvas>
 
-    <!-- Sleek Frosted Glass Navigation Bar -->
-    <header class="sticky top-0 z-40 w-full backdrop-blur-xl bg-pineDark/80 border-b border-emerald-500/20">
+    <!-- Sleek Frosted Glass Navigation Bar with Christmas String Lights -->
+    <header class="sticky top-0 z-40 w-full backdrop-blur-xl bg-pineDark/85 border-b border-emerald-500/20">
+        <!-- Festive String Lights Strand -->
+        <div class="w-full overflow-hidden border-b border-emerald-500/10 bg-pineDark/90 py-1.5" aria-hidden="true">
+            <div class="max-w-5xl mx-auto px-4 flex items-center justify-between">
+                <span class="w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_10px_#f43f5e] animate-twinkle-slow"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399] animate-twinkle-fast"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_10px_#fcd34d] animate-twinkle-slow"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_#38bdf8] animate-twinkle-fast"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_10px_#f43f5e] animate-twinkle-fast"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399] animate-twinkle-slow"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_10px_#fcd34d] animate-twinkle-fast"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_10px_#f43f5e] animate-twinkle-slow"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399] animate-twinkle-fast"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_10px_#fcd34d] animate-twinkle-slow"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_#38bdf8] animate-twinkle-fast"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_10px_#f43f5e] animate-twinkle-slow"></span>
+            </div>
+        </div>
+
         <div class="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
             <a href="#" class="flex items-center gap-2.5 group">
                 <span class="w-8 h-8 rounded-xl bg-gradient-to-br from-rose-600 to-emerald-600 flex items-center justify-center shadow-lg shadow-rose-950/50 text-white">
@@ -55,15 +83,16 @@
                 </span>
                 <span class="font-bold text-lg tracking-tight text-white">Sp1ng</span>
                 <span class="hidden xs:inline-block px-2 py-0.5 rounded-full text-[11px] font-mono bg-rose-500/15 text-rose-300 border border-rose-500/30">
-                    Winter Edition
+                    🎄 Holiday Edition
                 </span>
             </a>
 
             <div class="flex items-center gap-2 sm:gap-4">
-                <nav class="hidden sm:flex items-center gap-5 text-sm font-medium text-slate-300">
+                <nav class="hidden md:flex items-center gap-5 text-sm font-medium text-slate-300">
                     <a href="#about" class="hover:text-emerald-400 transition-colors">About</a>
                     <a href="#skills" class="hover:text-rose-400 transition-colors">Skills</a>
-                    <a href="#socials" class="hover:text-amber-300 transition-colors">Socials</a>
+                    <a href="#tools" class="hover:text-amber-300 transition-colors">Quick Tools</a>
+                    <a href="#socials" class="hover:text-emerald-300 transition-colors">Socials</a>
                 </nav>
 
                 <!-- Toggle Snowfall Intensity Button -->
@@ -83,19 +112,28 @@
 
         <!-- 1. Hero & Bio Card -->
         <section id="about" class="p-6 sm:p-9 rounded-3xl bg-pineCard/80 backdrop-blur-xl border border-emerald-500/20 shadow-2xl shadow-black/50 space-y-6 relative overflow-hidden">
-            <!-- Subtle Festive Top Accent Bar -->
-            <div class="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-500"></div>
+            <!-- Candy Cane Striped Top Accent Bar -->
+            <div class="absolute top-0 inset-x-0 h-1.5 bg-[repeating-linear-gradient(45deg,#e11d48,#e11d48_12px,#ffffff_12px,#ffffff_24px,#10b981_24px,#10b981_36px)]"></div>
 
             <div class="flex flex-wrap items-center justify-between gap-3">
-                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-mono font-medium">
-                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                    <span>Focused Primarily on Scripting</span>
+                <div class="flex flex-wrap items-center gap-2">
+                    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-mono font-medium">
+                        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                        <span>Focused Primarily on Scripting</span>
+                    </div>
+
+                    <!-- Apple XNU Kernel Badge -->
+                    <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-800/80 border border-amber-400/30 text-amber-200 text-xs font-mono font-medium">
+                        <svg class="w-3.5 h-3.5 text-amber-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+                        </svg>
+                        <span>Running on Apple XNU Kernel</span>
+                    </div>
                 </div>
-                <span class="text-xs font-mono text-amber-300/90 flex items-center gap-1.5">
-                    <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20">
-                        <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"/>
-                    </svg>
-                    Season's Greetings
+
+                <!-- Live Christmas Countdown Pill -->
+                <span id="xmas-countdown" class="text-xs font-mono text-amber-300 bg-amber-500/10 border border-amber-400/25 px-3 py-1 rounded-full flex items-center gap-1.5">
+                    🎅 Loading Holiday Timer...
                 </span>
             </div>
 
@@ -104,7 +142,7 @@
                     Hey, I'm <span class="bg-gradient-to-r from-rose-400 via-amber-300 to-emerald-400 bg-clip-text text-transparent">Sp1ng</span>.
                 </h1>
                 <p class="text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl">
-                    I mainly do <span class="text-emerald-400 font-semibold">scripting</span>—building fast shell automation, clean web markup, JavaScript utilities, and low-level C code.
+                    I mainly do <span class="text-emerald-400 font-semibold">scripting</span>—building fast shell automation, clean web markup, JavaScript utilities, and low-level C code on the <span class="text-amber-300 font-mono text-sm">Apple XNU Kernel</span>.
                 </p>
             </div>
 
@@ -135,7 +173,7 @@
         <section id="skills" class="p-6 sm:p-9 rounded-3xl bg-pineCard/80 backdrop-blur-xl border border-emerald-500/20 shadow-2xl shadow-black/50 space-y-6">
             <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-emerald-500/15 pb-4">
                 <div>
-                    <span class="text-xs font-mono uppercase tracking-wider text-amber-300">Technical Arsenal</span>
+                    <span class="text-xs font-mono uppercase tracking-wider text-amber-300">❄️ Technical Arsenal</span>
                     <h2 class="text-2xl sm:text-3xl font-bold text-white mt-0.5">Skills &amp; Languages</h2>
                 </div>
                 <p class="text-xs sm:text-sm font-mono text-slate-400">All core proficiencies in one place</p>
@@ -173,18 +211,18 @@
                     </div>
                 </div>
 
-                <!-- C: 62% -->
+                <!-- C: 62% (FIXED data-target to match 62%) -->
                 <div class="group p-4 rounded-2xl bg-pineDark/70 border border-emerald-500/15 hover:border-amber-400/50 transition-all space-y-2.5">
                     <div class="flex items-center justify-between">
                         <div class="flex items-center gap-2.5">
                             <span class="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d]"></span>
                             <span class="font-bold text-white text-base">C</span>
-                            <span class="text-xs font-mono text-slate-400 hidden sm:inline">• Low-Level &amp; Systems</span>
+                            <span class="text-xs font-mono text-slate-400 hidden sm:inline">• Low-Level &amp; XNU Systems</span>
                         </div>
                         <span class="font-mono font-bold text-amber-300 text-base">62%</span>
                     </div>
                     <div class="w-full h-3 rounded-full bg-slate-900/90 p-0.5 border border-amber-400/20 overflow-hidden">
-                        <div class="skill-bar h-full rounded-full bg-gradient-to-r from-amber-500 via-amber-300 to-emerald-400 transition-all duration-1000 ease-out" style="width: 0%" data-target="93%"></div>
+                        <div class="skill-bar h-full rounded-full bg-gradient-to-r from-amber-500 via-amber-300 to-emerald-400 transition-all duration-1000 ease-out" style="width: 0%" data-target="62%"></div>
                     </div>
                 </div>
 
@@ -220,10 +258,124 @@
             </div>
         </section>
 
-        <!-- 3. Socials Section -->
+        <!-- 3. Quick Scripting & Dev Tools Section -->
+        <section id="tools" class="p-6 sm:p-9 rounded-3xl bg-pineCard/80 backdrop-blur-xl border border-emerald-500/20 shadow-2xl shadow-black/50 space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-emerald-500/15 pb-4">
+                <div>
+                    <span class="text-xs font-mono uppercase tracking-wider text-emerald-400">🎁 Workshop Utilities</span>
+                    <h2 class="text-2xl sm:text-3xl font-bold text-white mt-0.5">Quick Dev Tools</h2>
+                </div>
+                <p class="text-xs sm:text-sm font-mono text-slate-400">Modular JS utilities ready to use</p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <!-- Tool 1: Base64 / Hex Encoder & Decoder (tool-base64.js) -->
+                <div class="p-5 rounded-2xl bg-pineDark/80 border border-emerald-500/20 flex flex-col justify-between space-y-4">
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="font-bold text-white text-sm">Base64 &amp; Hex Codec</span>
+                            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">tool-base64.js</span>
+                        </div>
+                        <textarea id="codec-input" rows="3" placeholder="Enter text, Base64, or Hex..."
+                                  class="w-full p-2.5 rounded-xl bg-slate-900/90 border border-emerald-500/25 text-xs font-mono text-slate-200 focus:outline-none focus:border-emerald-400"></textarea>
+                        <div class="grid grid-cols-2 gap-1.5">
+                            <button id="btn-b64-enc" type="button" class="px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-xs font-mono font-semibold text-white transition">B64 Encode</button>
+                            <button id="btn-b64-dec" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono text-emerald-300 border border-emerald-500/25 transition">B64 Decode</button>
+                            <button id="btn-hex-enc" type="button" class="px-2.5 py-1.5 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-xs font-mono font-semibold text-white transition">To Hex</button>
+                            <button id="btn-hex-dec" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono text-rose-300 border border-rose-500/25 transition">From Hex</button>
+                        </div>
+                    </div>
+                    <div class="space-y-1.5">
+                        <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                            <span>Output</span>
+                            <button id="btn-codec-copy" type="button" class="text-amber-300 hover:underline">Copy</button>
+                        </div>
+                        <div id="codec-output" class="p-2.5 rounded-xl bg-black/50 border border-slate-800 text-xs font-mono text-emerald-300 break-all min-h-[2.75rem]">Ready...</div>
+                    </div>
+                </div>
+
+                <!-- Tool 2: Unix Chmod Permission Calculator (tool-chmod.js) -->
+                <div class="p-5 rounded-2xl bg-pineDark/80 border border-rose-500/20 flex flex-col justify-between space-y-4">
+                    <div class="space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="font-bold text-white text-sm">Chmod Calculator</span>
+                            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-500/15 text-rose-300">tool-chmod.js</span>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-xs font-mono text-center">
+                                <thead>
+                                    <tr class="text-slate-400 border-b border-slate-800">
+                                        <th class="text-left py-1">Role</th>
+                                        <th>R (4)</th>
+                                        <th>W (2)</th>
+                                        <th>X (1)</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-800/70">
+                                    <tr>
+                                        <td class="text-left py-1.5 text-emerald-300">Owner</td>
+                                        <td><input type="checkbox" class="chmod-box accent-emerald-500" data-role="0" data-val="4" checked></td>
+                                        <td><input type="checkbox" class="chmod-box accent-emerald-500" data-role="0" data-val="2" checked></td>
+                                        <td><input type="checkbox" class="chmod-box accent-emerald-500" data-role="0" data-val="1" checked></td>
+                                    </tr>
+                                    <tr>
+                                        <td class="text-left py-1.5 text-amber-300">Group</td>
+                                        <td><input type="checkbox" class="chmod-box accent-amber-400" data-role="1" data-val="4" checked></td>
+                                        <td><input type="checkbox" class="chmod-box accent-amber-400" data-role="1" data-val="2"></td>
+                                        <td><input type="checkbox" class="chmod-box accent-amber-400" data-role="1" data-val="1" checked></td>
+                                    </tr>
+                                    <tr>
+                                        <td class="text-left py-1.5 text-rose-300">Public</td>
+                                        <td><input type="checkbox" class="chmod-box accent-rose-500" data-role="2" data-val="4" checked></td>
+                                        <td><input type="checkbox" class="chmod-box accent-rose-500" data-role="2" data-val="2"></td>
+                                        <td><input type="checkbox" class="chmod-box accent-rose-500" data-role="2" data-val="1" checked></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-black/50 border border-slate-800 space-y-1">
+                        <div class="flex items-center justify-between">
+                            <span id="chmod-octal" class="font-mono font-bold text-base text-amber-300">0755</span>
+                            <span id="chmod-symbolic" class="font-mono text-xs text-slate-300">-rwxr-xr-x</span>
+                        </div>
+                        <div class="flex items-center justify-between pt-1 border-t border-slate-800/80">
+                            <code id="chmod-cmd" class="text-[11px] font-mono text-emerald-400">chmod 755 script.sh</code>
+                            <button id="btn-chmod-copy" type="button" class="text-[11px] font-mono text-amber-300 hover:underline">Copy</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tool 3: SHA-256 / SHA-1 Hash Generator (tool-hash.js) -->
+                <div class="p-5 rounded-2xl bg-pineDark/80 border border-amber-500/20 flex flex-col justify-between space-y-4">
+                    <div class="space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <span class="font-bold text-white text-sm">Crypto Hasher</span>
+                            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300">tool-hash.js</span>
+                        </div>
+                        <input id="hash-input" type="text" placeholder="Type string to hash live..."
+                               class="w-full p-2.5 rounded-xl bg-slate-900/90 border border-amber-500/25 text-xs font-mono text-slate-200 focus:outline-none focus:border-amber-400">
+                        <select id="hash-algo" class="w-full p-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-mono text-amber-200 focus:outline-none">
+                            <option value="SHA-256">SHA-256</option>
+                            <option value="SHA-1">SHA-1</option>
+                            <option value="SHA-512">SHA-512</option>
+                        </select>
+                    </div>
+                    <div class="space-y-1.5">
+                        <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                            <span>Digest</span>
+                            <button id="btn-hash-copy" type="button" class="text-amber-300 hover:underline">Copy</button>
+                        </div>
+                        <div id="hash-output" class="p-2.5 rounded-xl bg-black/50 border border-slate-800 text-[11px] font-mono text-amber-300 break-all min-h-[3.5rem]">Enter text above...</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4. Socials Section -->
         <section id="socials" class="p-6 sm:p-9 rounded-3xl bg-pineCard/80 backdrop-blur-xl border border-emerald-500/20 shadow-2xl shadow-black/50 space-y-6">
             <div>
-                <span class="text-xs font-mono uppercase tracking-wider text-rose-400">Connect</span>
+                <span class="text-xs font-mono uppercase tracking-wider text-rose-400">🎄 Connect</span>
                 <h2 class="text-2xl sm:text-3xl font-bold text-white mt-0.5">Find Me Online</h2>
             </div>
 
@@ -260,100 +412,18 @@
 
     </main>
 
-    <!-- Clean Minimalist Sign-off (Zero Copyright Notices) -->
-    <footer class="relative z-20 border-t border-emerald-500/15 bg-pineDark/80 backdrop-blur-md py-6">
+    <!-- Festive Footer with Snow Drift Border -->
+    <footer class="relative z-20 border-t-2 border-white/25 bg-pineDark/90 backdrop-blur-md py-6">
         <div class="max-w-4xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs font-mono text-slate-400">
-            <span class="text-emerald-300/90">Sp1ng — Scripting &amp; Development</span>
-            <span>Happy Holidays &amp; Clean Scripts</span>
+            <span class="text-emerald-300/90">🎄 Sp1ng — Scripting on Apple XNU Kernel</span>
+            <span>❄️ Merry Christmas &amp; Clean Scripts 🎁</span>
         </div>
     </footer>
 
-    <!-- Snowfall Particle Engine & Skill Bar Animation -->
-    <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            // 1. Animate Progress Bars Smoothly
-            const skillBars = document.querySelectorAll('.skill-bar');
-            setTimeout(() => {
-                skillBars.forEach(bar => {
-                    bar.style.width = bar.getAttribute('data-target');
-                });
-            }, 150);
-
-            // 2. Responsive Snowfall Canvas
-            const canvas = document.getElementById('snow-canvas');
-            const ctx = canvas.getContext('2d');
-            const toggleBtn = document.getElementById('snow-toggle');
-            const modeLabel = document.getElementById('snow-mode-label');
-
-            const snowModes = [
-                { name: 'Cozy', count: 55, speedMultiplier: 1 },
-                { name: 'Blizzard', count: 140, speedMultiplier: 1.8 },
-                { name: 'Off', count: 0, speedMultiplier: 0 }
-            ];
-            let currentModeIndex = 0;
-            let flakes = [];
-
-            function resizeCanvas() {
-                canvas.width = window.innerWidth;
-                canvas.height = window.innerHeight;
-            }
-
-            function initFlakes() {
-                flakes = [];
-                const mode = snowModes[currentModeIndex];
-                for (let i = 0; i < mode.count; i++) {
-                    flakes.push({
-                        x: Math.random() * canvas.width,
-                        y: Math.random() * canvas.height,
-                        r: Math.random() * 2.8 + 1.2,
-                        speedY: (Math.random() * 0.9 + 0.4) * mode.speedMultiplier,
-                        speedX: (Math.random() - 0.5) * 0.6,
-                        opacity: Math.random() * 0.55 + 0.25
-                    });
-                }
-            }
-
-            function renderSnow() {
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-                const mode = snowModes[currentModeIndex];
-
-                if (mode.count > 0) {
-                    for (let i = 0; i < flakes.length; i++) {
-                        const f = flakes[i];
-                        ctx.beginPath();
-                        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-                        ctx.fillStyle = `rgba(255, 255, 255, ${f.opacity})`;
-                        ctx.fill();
-
-                        f.y += f.speedY;
-                        f.x += f.speedX + Math.sin(f.y * 0.015) * 0.25;
-
-                        if (f.y > canvas.height + 5) {
-                            f.y = -5;
-                            f.x = Math.random() * canvas.width;
-                        }
-                        if (f.x > canvas.width + 5) f.x = -5;
-                        if (f.x < -5) f.x = canvas.width + 5;
-                    }
-                }
-                requestAnimationFrame(renderSnow);
-            }
-
-            toggleBtn.addEventListener('click', () => {
-                currentModeIndex = (currentModeIndex + 1) % snowModes.length;
-                modeLabel.textContent = `Snow: ${snowModes[currentModeIndex].name}`;
-                initFlakes();
-            });
-
-            window.addEventListener('resize', () => {
-                resizeCanvas();
-                initFlakes();
-            });
-
-            resizeCanvas();
-            initFlakes();
-            renderSnow();
-        });
-    </script>
+    <!-- Separate Modular JavaScript Files -->
+    <script src="snow.js"></script>
+    <script src="tool-base64.js"></script>
+    <script src="tool-chmod.js"></script>
+    <script src="tool-hash.js"></script>
 </body>
 </html>
