@@ -268,7 +268,7 @@
                 <p class="text-xs sm:text-sm font-mono text-slate-400">Modular JS utilities ready to use</p>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
                 <!-- Tool 1: Base64 / Hex Codec & AES Encryption (tool-base64.js) -->
                 <div class="p-5 rounded-2xl bg-pineDark/80 border border-emerald-500/20 flex flex-col justify-between space-y-4">
                     <div class="space-y-2">
@@ -388,6 +388,49 @@
                         <div id="hash-output" class="p-2.5 rounded-xl bg-black/50 border border-slate-800 text-[11px] font-mono text-amber-300 break-all min-h-[3.5rem]">Enter text above...</div>
                     </div>
                 </div>
+
+                <!-- Tool 4: ROM Patcher (.ips, .bps, .ups, .xdelta) (tool-patcher.js) -->
+                <div class="p-5 rounded-2xl bg-pineDark/80 border border-emerald-500/20 flex flex-col justify-between space-y-4">
+                    <div class="space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <span class="font-bold text-white text-sm">ROM Patcher</span>
+                            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">tool-patcher.js</span>
+                        </div>
+
+                        <div class="space-y-1">
+                            <label for="patch-rom-input" class="block text-[10px] font-mono text-slate-400">Source ROM</label>
+                            <input id="patch-rom-input" type="file"
+                                   class="w-full text-[11px] font-mono text-slate-300 file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border file:border-emerald-500/30 file:text-[11px] file:font-mono file:bg-slate-800 file:text-emerald-300 hover:file:bg-slate-700">
+                        </div>
+
+                        <div class="space-y-1">
+                            <label for="patch-file-input" class="block text-[10px] font-mono text-slate-400">Patch (.ips, .bps, .ups, .xdelta)</label>
+                            <input id="patch-file-input" type="file" accept=".ips,.bps,.ups,.xdelta,.vcdiff,.xdelta3"
+                                   class="w-full text-[11px] font-mono text-slate-300 file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border file:border-rose-500/30 file:text-[11px] file:font-mono file:bg-slate-800 file:text-rose-300 hover:file:bg-slate-700">
+                        </div>
+
+                        <div class="flex items-center justify-between gap-1.5">
+                            <label for="patch-format" class="text-[10px] font-mono text-slate-400">Format</label>
+                            <select id="patch-format" class="flex-1 px-2 py-1 rounded-lg bg-slate-900 border border-emerald-500/25 text-[11px] font-mono text-emerald-300 focus:outline-none focus:border-emerald-400">
+                                <option value="auto">Auto-Detect</option>
+                                <option value="ips">IPS</option>
+                                <option value="bps">BPS</option>
+                                <option value="ups">UPS</option>
+                                <option value="xdelta">XDELTA</option>
+                            </select>
+                        </div>
+
+                        <button id="btn-patch-apply" type="button"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-xs font-mono font-semibold text-white transition">
+                            Patch &amp; Download
+                        </button>
+                    </div>
+
+                    <div class="space-y-1.5">
+                        <div id="patch-meta" class="text-[10px] font-mono text-slate-400 truncate">CRC32: —</div>
+                        <div id="patch-status" class="p-2.5 rounded-xl bg-black/50 border border-slate-800 text-[11px] font-mono text-emerald-300 break-words min-h-[2.75rem]">Select ROM &amp; patch...</div>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -444,5 +487,6 @@
     <script src="tool-base64.js"></script>
     <script src="tool-chmod.js"></script>
     <script src="tool-hash.js"></script>
+    <script src="tool-patcher.js"></script>
 </body>
 </html>
