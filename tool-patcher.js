@@ -66,6 +66,11 @@
         return ((bytes[offset] << 16) | (bytes[offset + 1] << 8) | bytes[offset + 2]) >>> 0;
     }
 
+    function readU24LE(bytes, offset) {
+        if (offset + 3 > bytes.length) throw new Error('Unexpected EOF reading u24 LE');
+        return ((bytes[offset]) | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16)) >>> 0;
+    }
+
     function readU16BE(bytes, offset) {
         if (offset + 2 > bytes.length) throw new Error('Unexpected EOF reading u16');
         return ((bytes[offset] << 8) | bytes[offset + 1]) >>> 0;
@@ -105,6 +110,7 @@
         if (lower.endsWith('.ips')) return 'ips';
         if (lower.endsWith('.bps')) return 'bps';
         if (lower.endsWith('.ups')) return 'ups';
+        if (lower.endsWith('.aps')) return 'aps';
         if (
             lower.endsWith('.xdelta') ||
             lower.endsWith('.vcdiff') ||
@@ -117,8 +123,10 @@
 
         const header5 = String.fromCharCode(...patchBytes.slice(0, 5));
         if (header5 === 'PATCH') return 'ips';
+        if (header5 === 'APS10') return 'aps';
         if (header5 === 'BPS1\0' || String.fromCharCode(...patchBytes.slice(0, 4)) === 'BPS1') return 'bps';
         if (String.fromCharCode(...patchBytes.slice(0, 4)) === 'UPS1') return 'ups';
+        if (String.fromCharCode(...patchBytes.slice(0, 4)) === 'APS1') return 'aps';
         if (
             patchBytes.length >= 4 &&
             patchBytes[0] === 0xD6 &&
@@ -327,16 +335,84 @@
         return { bytes: out, info: `UPS verified & applied (${out.length} bytes)` };
     }
 
+    // Supports APS10 (N64) and APS1 (GBA) block patches (65536-byte / 0x10000 blocks)
+    function applyAps(romBytes, patchBytes) {
+        if (patchBytes.length < 9) throw new Error('APS patch too short');
+
+        const magic5 = String.fromCharCode(...patchBytes.slice(0, 5));
+        const magic4 = String.fromCharCode(...patchBytes.slice(0, 4));
+        const BLOCK_SIZE = 0x10000;
+
+        let isN64 = false;
+        let offset = 0;
+        let targetSize = 0;
+
+        if (magic5 === 'APS10') {
+            isN64 = true;
+            offset = 5;
+            if (patchBytes.length < 13) throw new Error('APS10 header truncated');
+            targetSize = readU32LE(patchBytes, offset);
+            offset += 4;
+        } else if (magic4 === 'APS1') {
+            isN64 = false;
+            offset = 4;
+            if (patchBytes.length < 8) throw new Error('APS1 header truncated');
+            targetSize = readU32LE(patchBytes, offset);
+            offset += 4;
+        } else {
+            throw new Error('Invalid APS header (expected "APS10" or "APS1")');
+        }
+
+        const finalLen = targetSize > 0 ? targetSize : romBytes.length;
+        const out = new Uint8Array(finalLen);
+        out.set(romBytes.subarray(0, Math.min(romBytes.length, finalLen)));
+
+        let blockCount = 0;
+
+        while (offset < patchBytes.length) {
+            if (offset + 4 > patchBytes.length) {
+                throw new Error('Truncated APS block index');
+            }
+            const blockIndex = isN64 ? readU32BE(patchBytes, offset) : readU32LE(patchBytes, offset);
+            offset += 4;
+
+            if (offset >= patchBytes.length) {
+                throw new Error('Truncated APS block length');
+            }
+            const rawLen = patchBytes[offset++];
+            const patchLen = rawLen === 0 ? 256 : rawLen;
+
+            if (offset + patchLen > patchBytes.length) {
+                throw new Error('Truncated APS block patch data');
+            }
+
+            const blockStart = blockIndex * BLOCK_SIZE;
+            if (blockStart + patchLen > out.length) {
+                throw new Error(`APS block writes past output size (${blockStart + patchLen} > ${out.length})`);
+            }
+
+            for (let i = 0; i < patchLen; i++) {
+                out[blockStart + i] ^= patchBytes[offset + i];
+            }
+
+            offset += patchLen;
+            blockCount++;
+        }
+
+        return {
+            bytes: out,
+            info: `APS (${isN64 ? 'APS10 N64' : 'APS1 GBA'}) applied (${blockCount} block${blockCount === 1 ? '' : 's'}, ${out.length} bytes)`
+        };
+    }
+
     function buildDefaultVcdiffCodeTable() {
-        // [type1, size1, mode1, type2, size2, mode2]
-        // Types: 0 = NOOP, 1 = ADD, 2 = RUN, 3 = COPY
         const table = new Array(256);
         let idx = 0;
 
-        table[idx++] = [2, 0, 0, 0, 0, 0]; // 0: RUN size 0
+        table[idx++] = [2, 0, 0, 0, 0, 0];
 
         for (let size = 0; size <= 17; size++) {
-            table[idx++] = [1, size, 0, 0, 0, 0]; // 1..18: ADD
+            table[idx++] = [1, size, 0, 0, 0, 0];
         }
 
         for (let mode = 0; mode <= 8; mode++) {
@@ -369,7 +445,6 @@
 
     const DEFAULT_VCDIFF_TABLE = buildDefaultVcdiffCodeTable();
 
-    // Bit reader for FGK / Huffman-style secondary decoding in xdelta3
     class BitReader {
         constructor(bytes, start = 0, end = bytes.length) {
             this.bytes = bytes;
@@ -398,14 +473,12 @@
         }
     }
 
-    // Adaptive FGK tree decoder for xdelta3 secondary compression (id = 1)
     function decodeFgkSection(bytes, expectedLen) {
         if (expectedLen === 0) return new Uint8Array(0);
         const br = new BitReader(bytes, 0, bytes.length);
         const NYT = 256;
         const MAX_NODES = 513;
 
-        // Tree nodes: parent, left, right, weight, symbol (-1 for internal)
         const parent = new Int32Array(MAX_NODES).fill(-1);
         const left = new Int32Array(MAX_NODES).fill(-1);
         const right = new Int32Array(MAX_NODES).fill(-1);
@@ -504,12 +577,10 @@
         }
 
         if (compId === 1) {
-            // FGK adaptive Huffman
             return decodeFgkSection(payload, expectedLen);
         }
 
         if (compId === 2) {
-            // LZMA secondary compression when external LZMA decoder is available
             if (typeof window !== 'undefined' && window.LZMA && typeof window.LZMA.decompress === 'function') {
                 const dec = window.LZMA.decompress(payload);
                 const bytes = dec instanceof Uint8Array ? dec : new Uint8Array(dec);
@@ -562,7 +633,6 @@
         }
 
         const version = patchBytes[3];
-        // 0x00 = RFC 3284, 0x53 ('S') = xdelta3 / open-vcdiff extended stream
         if (version !== 0x00 && version !== 0x53) {
             throw new Error(`Unsupported VCDIFF version byte: 0x${version.toString(16)}`);
         }
@@ -661,7 +731,6 @@
             const instSectionLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
             const addrSectionLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
 
-            // Optional uncompressed lengths when secondary compression bits are set in xdelta3
             let origDataLen = dataSectionLen;
             let origInstLen = instSectionLen;
             let origAddrLen = addrSectionLen;
@@ -890,10 +959,12 @@
                 result = applyBps(romBytes, patchBytes);
             } else if (fmt === 'ups') {
                 result = applyUps(romBytes, patchBytes);
+            } else if (fmt === 'aps') {
+                result = applyAps(romBytes, patchBytes);
             } else if (fmt === 'xdelta') {
                 result = applyXdelta(romBytes, patchBytes);
             } else {
-                throw new Error('Could not detect patch format (.ips, .bps, .ups, .xdelta)');
+                throw new Error('Could not detect patch format (.ips, .bps, .ups, .aps, .xdelta)');
             }
 
             const outName = buildOutputName(romFile.name, fmt);
