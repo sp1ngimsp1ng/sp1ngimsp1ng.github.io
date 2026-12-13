@@ -71,7 +71,6 @@
         return ((bytes[offset] << 8) | bytes[offset + 1]) >>> 0;
     }
 
-    // Variable-length integer used by BPS & UPS (little-endian base-128 with +1 bias per continuation)
     function decodeVlq(bytes, state) {
         let data = 0;
         let shift = 1;
@@ -88,11 +87,10 @@
         return data;
     }
 
-    // RFC 3284 big-endian base-128 integer used by VCDIFF / XDELTA3
-    function decodeVcdiffInt(bytes, state) {
+    function decodeVcdiffInt(bytes, state, end = bytes.length) {
         let value = 0;
         while (true) {
-            if (state.offset >= bytes.length) {
+            if (state.offset >= end) {
                 throw new Error('Unexpected EOF decoding VCDIFF integer');
             }
             const b = bytes[state.offset++];
@@ -107,7 +105,13 @@
         if (lower.endsWith('.ips')) return 'ips';
         if (lower.endsWith('.bps')) return 'bps';
         if (lower.endsWith('.ups')) return 'ups';
-        if (lower.endsWith('.xdelta') || lower.endsWith('.vcdiff') || lower.endsWith('.xdelta3')) {
+        if (
+            lower.endsWith('.xdelta') ||
+            lower.endsWith('.vcdiff') ||
+            lower.endsWith('.xdelta3') ||
+            lower.endsWith('.xd3') ||
+            lower.endsWith('.delta')
+        ) {
             return 'xdelta';
         }
 
@@ -324,13 +328,15 @@
     }
 
     function buildDefaultVcdiffCodeTable() {
+        // [type1, size1, mode1, type2, size2, mode2]
+        // Types: 0 = NOOP, 1 = ADD, 2 = RUN, 3 = COPY
         const table = new Array(256);
         let idx = 0;
 
-        table[idx++] = [2, 0, 0, 0, 0, 0];
+        table[idx++] = [2, 0, 0, 0, 0, 0]; // 0: RUN size 0
 
         for (let size = 0; size <= 17; size++) {
-            table[idx++] = [1, size, 0, 0, 0, 0];
+            table[idx++] = [1, size, 0, 0, 0, 0]; // 1..18: ADD
         }
 
         for (let mode = 0; mode <= 8; mode++) {
@@ -363,6 +369,192 @@
 
     const DEFAULT_VCDIFF_TABLE = buildDefaultVcdiffCodeTable();
 
+    // Bit reader for FGK / Huffman-style secondary decoding in xdelta3
+    class BitReader {
+        constructor(bytes, start = 0, end = bytes.length) {
+            this.bytes = bytes;
+            this.pos = start;
+            this.end = end;
+            this.buf = 0;
+            this.bitsLeft = 0;
+        }
+
+        readBit() {
+            if (this.bitsLeft === 0) {
+                if (this.pos >= this.end) throw new Error('Unexpected EOF reading VCDIFF bit stream');
+                this.buf = this.bytes[this.pos++];
+                this.bitsLeft = 8;
+            }
+            this.bitsLeft--;
+            return (this.buf >>> this.bitsLeft) & 1;
+        }
+
+        readBits(count) {
+            let val = 0;
+            for (let i = 0; i < count; i++) {
+                val = (val << 1) | this.readBit();
+            }
+            return val;
+        }
+    }
+
+    // Adaptive FGK tree decoder for xdelta3 secondary compression (id = 1)
+    function decodeFgkSection(bytes, expectedLen) {
+        if (expectedLen === 0) return new Uint8Array(0);
+        const br = new BitReader(bytes, 0, bytes.length);
+        const NYT = 256;
+        const MAX_NODES = 513;
+
+        // Tree nodes: parent, left, right, weight, symbol (-1 for internal)
+        const parent = new Int32Array(MAX_NODES).fill(-1);
+        const left = new Int32Array(MAX_NODES).fill(-1);
+        const right = new Int32Array(MAX_NODES).fill(-1);
+        const weight = new Uint32Array(MAX_NODES);
+        const symbol = new Int32Array(MAX_NODES).fill(-1);
+        const symToNode = new Int32Array(257).fill(-1);
+
+        let root = 0;
+        let nextNode = 1;
+        symbol[root] = NYT;
+        symToNode[NYT] = root;
+
+        function swapNodes(a, b) {
+            if (a === b || a === root || b === root) return;
+            const pa = parent[a];
+            const pb = parent[b];
+            if (left[pa] === a) left[pa] = b; else right[pa] = b;
+            if (left[pb] === b) left[pb] = a; else right[pb] = a;
+            parent[a] = pb;
+            parent[b] = pa;
+        }
+
+        function updateTree(sym) {
+            let node = symToNode[sym];
+            if (node === -1) {
+                const nyt = symToNode[NYT];
+                const newInternal = nextNode++;
+                const newLeaf = nextNode++;
+
+                const p = parent[nyt];
+                if (p !== -1) {
+                    if (left[p] === nyt) left[p] = newInternal;
+                    else right[p] = newInternal;
+                } else {
+                    root = newInternal;
+                }
+
+                parent[newInternal] = p;
+                left[newInternal] = nyt;
+                right[newInternal] = newLeaf;
+                symbol[newInternal] = -1;
+                weight[newInternal] = 1;
+
+                parent[newLeaf] = newInternal;
+                symbol[newLeaf] = sym;
+                weight[newLeaf] = 1;
+                symToNode[sym] = newLeaf;
+
+                parent[nyt] = newInternal;
+                node = parent[newInternal];
+            }
+
+            while (node !== -1) {
+                const w = weight[node];
+                let highest = node;
+                for (let i = 0; i < nextNode; i++) {
+                    if (i !== root && weight[i] === w && weight[highest] < w) {
+                        highest = i;
+                    }
+                }
+                if (highest !== node && parent[node] !== highest) {
+                    swapNodes(node, highest);
+                }
+                weight[node]++;
+                node = parent[node];
+            }
+        }
+
+        const out = new Uint8Array(expectedLen);
+        for (let i = 0; i < expectedLen; i++) {
+            let curr = root;
+            while (left[curr] !== -1 || right[curr] !== -1) {
+                const bit = br.readBit();
+                curr = bit === 0 ? left[curr] : right[curr];
+                if (curr === -1) throw new Error('Corrupt FGK Huffman tree path');
+            }
+            let sym = symbol[curr];
+            if (sym === NYT) {
+                sym = br.readBits(8);
+            }
+            out[i] = sym & 0xFF;
+            updateTree(sym);
+        }
+        return out;
+    }
+
+    function decompressSecondarySection(sectionBytes, expectedLen) {
+        if (expectedLen === 0) return new Uint8Array(0);
+        if (sectionBytes.length === 0) throw new Error('Empty secondary compressed section');
+
+        const compId = sectionBytes[0];
+        const payload = sectionBytes.subarray(1);
+
+        if (compId === 0) {
+            return payload.subarray(0, expectedLen);
+        }
+
+        if (compId === 1) {
+            // FGK adaptive Huffman
+            return decodeFgkSection(payload, expectedLen);
+        }
+
+        if (compId === 2) {
+            // LZMA secondary compression when external LZMA decoder is available
+            if (typeof window !== 'undefined' && window.LZMA && typeof window.LZMA.decompress === 'function') {
+                const dec = window.LZMA.decompress(payload);
+                const bytes = dec instanceof Uint8Array ? dec : new Uint8Array(dec);
+                return bytes.subarray(0, expectedLen);
+            }
+            throw new Error('XDELTA3 LZMA secondary compression requires window.LZMA decoder');
+        }
+
+        throw new Error(`Unsupported VCDIFF secondary compressor ID: ${compId}`);
+    }
+
+    function parseCustomCodeTable(tableBytes) {
+        if (tableBytes.length < 1 + 256 * 2) {
+            throw new Error('Custom VCDIFF code table too short');
+        }
+        const st = { offset: 0 };
+        const nearCount = tableBytes[st.offset++];
+        const sameCount = tableBytes[st.offset++];
+        const table = new Array(256);
+
+        for (let i = 0; i < 256; i++) {
+            const t1 = tableBytes[st.offset++];
+            const t2 = tableBytes[st.offset++];
+            table[i] = [t1 & 0x03, 0, 0, t2 & 0x03, 0, 0];
+        }
+        for (let i = 0; i < 256; i++) {
+            table[i][1] = tableBytes[st.offset++];
+        }
+        for (let i = 0; i < 256; i++) {
+            table[i][4] = tableBytes[st.offset++];
+        }
+        for (let i = 0; i < 256; i++) {
+            const m1 = tableBytes[st.offset++];
+            const m2 = tableBytes[st.offset++];
+            table[i][2] = m1;
+            table[i][5] = m2;
+        }
+
+        return {
+            table,
+            sNear: nearCount || 4,
+            sSame: sameCount || 3,
+        };
+    }
+
     function applyXdelta(romBytes, patchBytes) {
         if (patchBytes.length < 5) throw new Error('XDELTA/VCDIFF patch too short');
         if (patchBytes[0] !== 0xD6 || patchBytes[1] !== 0xC3 || patchBytes[2] !== 0xC4) {
@@ -370,6 +562,7 @@
         }
 
         const version = patchBytes[3];
+        // 0x00 = RFC 3284, 0x53 ('S') = xdelta3 / open-vcdiff extended stream
         if (version !== 0x00 && version !== 0x53) {
             throw new Error(`Unsupported VCDIFF version byte: 0x${version.toString(16)}`);
         }
@@ -379,14 +572,31 @@
         const VCD_CODETABLE = 0x02;
         const VCD_APPHEADER = 0x04;
 
-        if ((hdrIndicator & VCD_DECOMPRESS) !== 0) {
-            throw new Error('Secondary compressor in VCDIFF header is not supported');
-        }
-        if ((hdrIndicator & VCD_CODETABLE) !== 0) {
-            throw new Error('Custom VCDIFF code tables are not supported');
-        }
+        let codeTable = DEFAULT_VCDIFF_TABLE;
+        let sNear = 4;
+        let sSame = 3;
 
         const state = { offset: 5 };
+
+        if ((hdrIndicator & VCD_DECOMPRESS) !== 0) {
+            const compInfoLen = decodeVcdiffInt(patchBytes, state);
+            if (state.offset + compInfoLen > patchBytes.length) {
+                throw new Error('Truncated VCDIFF secondary compressor header');
+            }
+            state.offset += compInfoLen;
+        }
+
+        if ((hdrIndicator & VCD_CODETABLE) !== 0) {
+            const codeTableLen = decodeVcdiffInt(patchBytes, state);
+            if (state.offset + codeTableLen > patchBytes.length) {
+                throw new Error('Truncated VCDIFF custom code table');
+            }
+            const parsed = parseCustomCodeTable(patchBytes.subarray(state.offset, state.offset + codeTableLen));
+            codeTable = parsed.table;
+            sNear = parsed.sNear;
+            sSame = parsed.sSame;
+            state.offset += codeTableLen;
+        }
 
         if ((hdrIndicator & VCD_APPHEADER) !== 0) {
             const appHeaderLen = decodeVcdiffInt(patchBytes, state);
@@ -444,17 +654,27 @@
                 throw new Error('Invalid VCDIFF delta encoding length with Adler32');
             }
 
-            const targetWindowLen = decodeVcdiffInt(patchBytes, state);
+            const targetWindowLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
             const deltaIndicator = patchBytes[state.offset++];
-            if (
-                (deltaIndicator & (VCD_INST_COMPRESS | VCD_DATA_COMPRESS | VCD_ADDR_COMPRESS)) !== 0
-            ) {
-                throw new Error('Compressed VCDIFF window sections are not supported');
-            }
 
-            const dataSectionLen = decodeVcdiffInt(patchBytes, state);
-            const instSectionLen = decodeVcdiffInt(patchBytes, state);
-            const addrSectionLen = decodeVcdiffInt(patchBytes, state);
+            const dataSectionLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
+            const instSectionLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
+            const addrSectionLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
+
+            // Optional uncompressed lengths when secondary compression bits are set in xdelta3
+            let origDataLen = dataSectionLen;
+            let origInstLen = instSectionLen;
+            let origAddrLen = addrSectionLen;
+
+            if ((deltaIndicator & VCD_DATA_COMPRESS) !== 0) {
+                origDataLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
+            }
+            if ((deltaIndicator & VCD_INST_COMPRESS) !== 0) {
+                origInstLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
+            }
+            if ((deltaIndicator & VCD_ADDR_COMPRESS) !== 0) {
+                origAddrLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
+            }
 
             const dataStart = state.offset;
             const instStart = dataStart + dataSectionLen;
@@ -465,12 +685,24 @@
                 throw new Error('VCDIFF window section bounds exceed delta length');
             }
 
-            let dataPtr = dataStart;
-            const instState = { offset: instStart };
-            const addrState = { offset: addrStart };
+            const rawData = patchBytes.subarray(dataStart, instStart);
+            const rawInst = patchBytes.subarray(instStart, addrStart);
+            const rawAddr = patchBytes.subarray(addrStart, addrEnd);
 
-            const sNear = 4;
-            const sSame = 3;
+            const dataBytes = (deltaIndicator & VCD_DATA_COMPRESS) !== 0
+                ? decompressSecondarySection(rawData, origDataLen)
+                : rawData;
+            const instBytes = (deltaIndicator & VCD_INST_COMPRESS) !== 0
+                ? decompressSecondarySection(rawInst, origInstLen)
+                : rawInst;
+            const addrBytes = (deltaIndicator & VCD_ADDR_COMPRESS) !== 0
+                ? decompressSecondarySection(rawAddr, origAddrLen)
+                : rawAddr;
+
+            let dataPtr = 0;
+            const instState = { offset: 0 };
+            const addrState = { offset: 0 };
+
             const near = new Int32Array(sNear);
             let nextSlot = 0;
             const same = new Int32Array(sSame * 256);
@@ -484,17 +716,17 @@
             function decodeAddress(here, mode) {
                 let addr;
                 if (mode === VCD_SELF) {
-                    addr = decodeVcdiffInt(patchBytes, addrState);
+                    addr = decodeVcdiffInt(addrBytes, addrState, addrBytes.length);
                 } else if (mode === VCD_HERE) {
-                    addr = here - decodeVcdiffInt(patchBytes, addrState);
+                    addr = here - decodeVcdiffInt(addrBytes, addrState, addrBytes.length);
                 } else if (mode >= 2 && mode < 2 + sNear) {
-                    addr = near[mode - 2] + decodeVcdiffInt(patchBytes, addrState);
+                    addr = near[mode - 2] + decodeVcdiffInt(addrBytes, addrState, addrBytes.length);
                 } else {
                     const m = mode - (2 + sNear);
-                    if (addrState.offset >= addrEnd) {
+                    if (addrState.offset >= addrBytes.length) {
                         throw new Error('Unexpected EOF reading VCDIFF SAME address byte');
                     }
-                    const b = patchBytes[addrState.offset++];
+                    const b = addrBytes[addrState.offset++];
                     addr = same[m * 256 + b];
                 }
                 updateCache(addr);
@@ -522,7 +754,7 @@
 
                 let size = opSize;
                 if (size === 0) {
-                    size = decodeVcdiffInt(patchBytes, instState);
+                    size = decodeVcdiffInt(instBytes, instState, instBytes.length);
                 }
 
                 if (targetPos + size > targetWindowLen) {
@@ -530,17 +762,17 @@
                 }
 
                 if (opType === 1) {
-                    if (dataPtr + size > instStart) {
+                    if (dataPtr + size > dataBytes.length) {
                         throw new Error('VCDIFF ADD reads past data section');
                     }
-                    targetWindow.set(patchBytes.subarray(dataPtr, dataPtr + size), targetPos);
+                    targetWindow.set(dataBytes.subarray(dataPtr, dataPtr + size), targetPos);
                     dataPtr += size;
                     targetPos += size;
                 } else if (opType === 2) {
-                    if (dataPtr + 1 > instStart) {
+                    if (dataPtr + 1 > dataBytes.length) {
                         throw new Error('VCDIFF RUN reads past data section');
                     }
-                    const fillByte = patchBytes[dataPtr++];
+                    const fillByte = dataBytes[dataPtr++];
                     targetWindow.fill(fillByte, targetPos, targetPos + size);
                     targetPos += size;
                 } else if (opType === 3) {
@@ -567,9 +799,9 @@
                 }
             }
 
-            while (instState.offset < addrStart) {
-                const opcode = patchBytes[instState.offset++];
-                const entry = DEFAULT_VCDIFF_TABLE[opcode];
+            while (instState.offset < instBytes.length) {
+                const opcode = instBytes[instState.offset++];
+                const entry = codeTable[opcode];
                 executeOp(entry[0], entry[1], entry[2]);
                 executeOp(entry[3], entry[4], entry[5]);
             }
