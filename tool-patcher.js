@@ -1,984 +1,1310 @@
 (() => {
-    const romInput = document.getElementById('patch-rom-input');
-    const patchInput = document.getElementById('patch-file-input');
-    const formatSelect = document.getElementById('patch-format');
-    const applyBtn = document.getElementById('btn-patch-apply');
-    const statusEl = document.getElementById('patch-status');
-    const metaEl = document.getElementById('patch-meta');
+    const baseRomPicker = document.getElementById('patch-rom-input');
+    const patchFilePicker = document.getElementById('patch-file-input');
+    const modeSelector = document.getElementById('patch-format');
+    const runPatchButton = document.getElementById('btn-patch-apply');
+    const feedbackBox = document.getElementById('patch-status');
+    const summaryLine = document.getElementById('patch-meta');
 
-    if (!romInput || !patchInput || !formatSelect || !applyBtn || !statusEl || !metaEl) {
+    if (!baseRomPicker || !patchFilePicker || !modeSelector || !runPatchButton || !feedbackBox || !summaryLine) {
         return;
     }
 
-    const CRC32_TABLE = (() => {
-        const table = new Uint32Array(256);
-        for (let i = 0; i < 256; i++) {
-            let c = i;
-            for (let k = 0; k < 8; k++) {
-                c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    const polyLookup = (() => {
+        const lut = new Uint32Array(256);
+        for (let idx = 0; idx < 256; idx++) {
+            let acc = idx;
+            for (let bit = 0; bit < 8; bit++) {
+                acc = (acc & 1) ? (0xEDB88320 ^ (acc >>> 1)) : (acc >>> 1);
             }
-            table[i] = c >>> 0;
+            lut[idx] = acc >>> 0;
         }
-        return table;
+        return lut;
     })();
 
-    function crc32(bytes, start = 0, end = bytes.length) {
-        let crc = 0xFFFFFFFF;
+    function hashCrc32(buf, start = 0, end = buf.length) {
+        let state = 0xFFFFFFFF;
         for (let i = start; i < end; i++) {
-            crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+            state = polyLookup[(state ^ buf[i]) & 0xFF] ^ (state >>> 8);
         }
-        return (crc ^ 0xFFFFFFFF) >>> 0;
+        return (state ^ 0xFFFFFFFF) >>> 0;
     }
 
-    function adler32(bytes, start = 0, end = bytes.length) {
-        const MOD_ADLER = 65521;
-        let a = 1;
-        let b = 0;
-        for (let i = start; i < end; i++) {
-            a = (a + bytes[i]) % MOD_ADLER;
-            b = (b + a) % MOD_ADLER;
+    function checksumAdler(buf, start = 0, len = buf.length) {
+        let s1 = 1;
+        let s2 = 0;
+        const limit = Math.min(buf.length, start + len);
+        for (let i = start; i < limit; i++) {
+            s1 = (s1 + buf[i]) % 65521;
+            s2 = (s2 + s1) % 65521;
         }
-        return ((b << 16) | a) >>> 0;
+        return ((s2 << 16) | s1) >>> 0;
     }
 
-    function readU32LE(bytes, offset) {
-        if (offset + 4 > bytes.length) throw new Error('Unexpected EOF reading u32');
+    function u32Little(buf, pos) {
+        if (pos + 4 > buf.length) throw new Error('Fin de flux inattendue (u32 LE)');
         return (
-            (bytes[offset]) |
-            (bytes[offset + 1] << 8) |
-            (bytes[offset + 2] << 16) |
-            (bytes[offset + 3] << 24)
+            (buf[pos]) |
+            (buf[pos + 1] << 8) |
+            (buf[pos + 2] << 16) |
+            (buf[pos + 3] << 24)
         ) >>> 0;
     }
 
-    function readU32BE(bytes, offset) {
-        if (offset + 4 > bytes.length) throw new Error('Unexpected EOF reading u32 BE');
-        return (
-            ((bytes[offset] << 24) |
-            (bytes[offset + 1] << 16) |
-            (bytes[offset + 2] << 8) |
-            bytes[offset + 3]) >>> 0
-        );
+    function u24Big(buf, pos) {
+        if (pos + 3 > buf.length) throw new Error('Fin de flux inattendue (u24 BE)');
+        return ((buf[pos] << 16) | (buf[pos + 1] << 8) | buf[pos + 2]) >>> 0;
     }
 
-    function readU24BE(bytes, offset) {
-        if (offset + 3 > bytes.length) throw new Error('Unexpected EOF reading u24');
-        return ((bytes[offset] << 16) | (bytes[offset + 1] << 8) | bytes[offset + 2]) >>> 0;
+    function u16Big(buf, pos) {
+        if (pos + 2 > buf.length) throw new Error('Fin de flux inattendue (u16 BE)');
+        return ((buf[pos] << 8) | buf[pos + 1]) >>> 0;
     }
 
-    function readU24LE(bytes, offset) {
-        if (offset + 3 > bytes.length) throw new Error('Unexpected EOF reading u24 LE');
-        return ((bytes[offset]) | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16)) >>> 0;
-    }
-
-    function readU16BE(bytes, offset) {
-        if (offset + 2 > bytes.length) throw new Error('Unexpected EOF reading u16');
-        return ((bytes[offset] << 8) | bytes[offset + 1]) >>> 0;
-    }
-
-    function decodeVlq(bytes, state) {
-        let data = 0;
-        let shift = 1;
+    function readVarInt(buf, cursor) {
+        let total = 0;
+        let step = 1;
         while (true) {
-            if (state.offset >= bytes.length) {
-                throw new Error('Unexpected EOF decoding VLQ');
+            if (cursor.offset >= buf.length) {
+                throw new Error('Fin de flux inattendue (varint)');
             }
-            const x = bytes[state.offset++];
-            data += (x & 0x7F) * shift;
-            if ((x & 0x80) !== 0) break;
-            shift <<= 7;
-            data += shift;
+            const raw = buf[cursor.offset++];
+            total += (raw & 0x7F) * step;
+            if ((raw & 0x80) !== 0) break;
+            step <<= 7;
+            total += step;
         }
-        return data;
+        return total;
     }
 
-    function decodeVcdiffInt(bytes, state, end = bytes.length) {
-        let value = 0;
+    function BinarySlice(input) {
+        this._u8array = typeof input === 'number' ? new Uint8Array(input) : new Uint8Array(input);
+        this.fileSize = this._u8array.length;
+        this.offset = 0;
+    }
+
+    BinarySlice.prototype.seek = function (targetPos) {
+        this.offset = targetPos;
+    };
+
+    BinarySlice.prototype.skip = function (delta) {
+        this.offset += delta;
+    };
+
+    BinarySlice.prototype.isEOF = function () {
+        return this.offset >= this.fileSize;
+    };
+
+    BinarySlice.prototype.readU8 = function () {
+        if (this.offset >= this.fileSize) {
+            throw new Error('Fin de flux inattendue (u8)');
+        }
+        return this._u8array[this.offset++];
+    };
+
+    BinarySlice.prototype.readU32 = function () {
+        if (this.offset + 4 > this.fileSize) {
+            throw new Error('Fin de flux inattendue (u32)');
+        }
+        const word = (
+            (this._u8array[this.offset] << 24) |
+            (this._u8array[this.offset + 1] << 16) |
+            (this._u8array[this.offset + 2] << 8) |
+            this._u8array[this.offset + 3]
+        ) >>> 0;
+        this.offset += 4;
+        return word;
+    };
+
+    const HDR_SEC = 0x01;
+    const HDR_TBL = 0x02;
+    const HDR_APP = 0x04;
+
+    const WIN_SRC = 0x01;
+    const WIN_TGT = 0x02;
+    const WIN_CHK = 0x04;
+
+    const SEC_DATA = 0x01;
+    const SEC_INST = 0x02;
+    const SEC_ADDR = 0x04;
+
+    const OP_NONE = 0;
+    const OP_PUT  = 1;
+    const OP_FILL = 2;
+    const OP_DUP  = 3;
+
+    const baseOpTable = (() => {
+        const list = [];
+        const nop = { type: OP_NONE, size: 0, mode: 0 };
+
+        list.push([{ type: OP_FILL, size: 0, mode: 0 }, nop]);
+
+        for (let sz = 0; sz < 18; sz++) {
+            list.push([{ type: OP_PUT, size: sz, mode: 0 }, nop]);
+        }
+
+        for (let m = 0; m < 9; m++) {
+            list.push([{ type: OP_DUP, size: 0, mode: m }, nop]);
+            for (let sz = 4; sz < 19; sz++) {
+                list.push([{ type: OP_DUP, size: sz, mode: m }, nop]);
+            }
+        }
+
+        for (let m = 0; m < 6; m++) {
+            for (let pSz = 1; pSz < 5; pSz++) {
+                for (let dSz = 4; dSz < 7; dSz++) {
+                    list.push([
+                        { type: OP_PUT, size: pSz, mode: 0 },
+                        { type: OP_DUP, size: dSz, mode: m },
+                    ]);
+                }
+            }
+        }
+
+        for (let m = 6; m < 9; m++) {
+            for (let pSz = 1; pSz < 5; pSz++) {
+                list.push([
+                    { type: OP_PUT, size: pSz, mode: 0 },
+                    { type: OP_DUP, size: 4, mode: m },
+                ]);
+            }
+        }
+
+        for (let m = 0; m < 9; m++) {
+            list.push([
+                { type: OP_DUP, size: 4, mode: m },
+                { type: OP_PUT, size: 1, mode: 0 },
+            ]);
+        }
+
+        return list;
+    })();
+
+    const ADDR_ORIGIN = 0;
+    const ADDR_CURSOR = 1;
+
+    function OffsetMemory(nearSlots, sameSlots) {
+        this.nearSlots = nearSlots;
+        this.sameSlots = sameSlots;
+        this.nearBank = new Array(nearSlots);
+        this.sameBank = new Array(sameSlots * 256);
+    }
+
+    OffsetMemory.prototype.reset = function (addrReader) {
+        this.nearCursor = 0;
+        this.nearBank.fill(0);
+        this.sameBank.fill(0);
+        this.addrReader = addrReader;
+    };
+
+    OffsetMemory.prototype.resolve = function (curPos, mode) {
+        let ptr = 0;
+        if (mode === ADDR_ORIGIN) {
+            ptr = this.addrReader.read7Bit();
+        } else if (mode === ADDR_CURSOR) {
+            ptr = curPos - this.addrReader.read7Bit();
+        } else if (mode - 2 < this.nearSlots) {
+            ptr = this.nearBank[mode - 2] + this.addrReader.read7Bit();
+        } else {
+            const bank = mode - (2 + this.nearSlots);
+            ptr = this.sameBank[bank * 256 + this.addrReader.readU8()];
+        }
+        this.record(ptr);
+        return ptr;
+    };
+
+    OffsetMemory.prototype.record = function (ptr) {
+        if (this.nearSlots > 0) {
+            this.nearBank[this.nearCursor] = ptr;
+            this.nearCursor = (this.nearCursor + 1) % this.nearSlots;
+        }
+        if (this.sameSlots > 0) {
+            this.sameBank[ptr % (this.sameSlots * 256)] = ptr;
+        }
+    };
+
+    const pullBits = function (bitStream, count) {
+        let acc = 0;
+        let mask = 1 << count;
         while (true) {
-            if (state.offset >= end) {
-                throw new Error('Unexpected EOF decoding VCDIFF integer');
+            if (bitStream.curMask === 0x100) {
+                if (bitStream.pos >= bitStream.end) {
+                    throw new Error('Flux secondaire tronqué');
+                }
+                bitStream.curByte = bitStream.input[bitStream.pos++];
+                bitStream.curMask = 1;
             }
-            const b = bytes[state.offset++];
-            value = value * 128 + (b & 0x7F);
-            if ((b & 0x80) === 0) break;
+            mask >>= 1;
+            if (bitStream.curByte & bitStream.curMask) {
+                acc |= mask;
+            }
+            bitStream.curMask <<= 1;
+            if (mask === 1) {
+                return acc;
+            }
         }
-        return value;
+    };
+
+    const huffmanCodec = (function () {
+        const SYM_MAX = 256;
+        const LEN_CAP = 20;
+        const CODE_TOTAL = 22;
+        const RUN_SINGLE = 1;
+        const EXTRA_BASE = 7;
+        const EXTRA_WIDTH = 4;
+        const CL_WIDTH = 4;
+        const CL_CAP = 15;
+        const GRP_WIDTH = 3;
+        const SEC_SCALE = 5;
+        const SEC_WIDTH = 5;
+        const GB_WIDTH = 3;
+        const GB_CAP = 7;
+        const INIT_ORDER = [0, 4, 5, 6, 7, 8, 9, 10, 3, 11, 2, 12, 13, 1, 14, 15, 16, 17, 18, 19, 20];
+
+        const makeTree = function (lengths, alphabetLen, maxDepth) {
+            const counts = new Array(maxDepth + 1).fill(0);
+            for (let i = 0; i < alphabetLen; i++) {
+                if (lengths[i] > maxDepth) throw new Error('Longueur de code invalide');
+                counts[lengths[i]]++;
+            }
+
+            let minDepth = 1;
+            while (minDepth <= maxDepth && !counts[minDepth]) minDepth++;
+            let maxDepthFound = maxDepth;
+            while (maxDepthFound > 0 && !counts[maxDepthFound]) maxDepthFound--;
+            if (minDepth > maxDepthFound) throw new Error('Table de codes vide');
+
+            const startIdx = new Array(maxDepth + 2).fill(0);
+            const baseVal = new Array(maxDepth + 2).fill(0);
+            const maxVal = new Array(maxDepth + 2).fill(0);
+            maxVal[minDepth] = counts[minDepth] - 1;
+            for (let d = minDepth + 1; d <= maxDepthFound; d++) {
+                const prevTop = (maxVal[d - 1] + 1) << 1;
+                startIdx[d] = startIdx[d - 1] + counts[d - 1];
+                maxVal[d] = prevTop + counts[d] - 1;
+                baseVal[d] = prevTop - startIdx[d];
+            }
+
+            const symbols = new Uint8Array(alphabetLen);
+            for (let i = 0; i < alphabetLen; i++) {
+                if (lengths[i] !== 0) {
+                    symbols[startIdx[lengths[i]]++] = i;
+                }
+            }
+
+            return { symbols, baseVal, maxVal, minDepth, maxDepth: maxDepthFound };
+        };
+
+        const readSymbol = function (bitStream, tree, limitSym) {
+            let code = 0;
+            let depth = 0;
+            while (true) {
+                if (depth === tree.maxDepth) throw new Error('Symbole hors arbre');
+                if (bitStream.curMask === 0x100) {
+                    if (bitStream.pos >= bitStream.end) throw new Error('Fin de flux secondaire');
+                    bitStream.curByte = bitStream.input[bitStream.pos++];
+                    bitStream.curMask = 1;
+                }
+                depth++;
+                code <<= 1;
+                if (bitStream.curByte & bitStream.curMask) code |= 1;
+                bitStream.curMask <<= 1;
+                if (depth >= tree.minDepth && code <= tree.maxVal[depth]) break;
+            }
+            if (tree.baseVal[depth] <= code) {
+                const pos = code - tree.baseVal[depth];
+                if (pos <= limitSym && pos < tree.symbols.length) {
+                    return tree.symbols[pos];
+                }
+            }
+            throw new Error('Symbole décodé invalide');
+        };
+
+        const expandMtfRuns = function (bitStream, tree, mtfList, targetLen, stride, dest) {
+            let idx = 0;
+            let repeat = 0;
+            let slot = 0;
+            let shift = 0;
+
+            while (idx < targetLen) {
+                if (stride !== 0 && idx >= stride && dest[idx - stride] === 0) {
+                    dest[idx++] = 0;
+                    continue;
+                }
+                if (repeat !== 0) {
+                    dest[idx++] = mtfList[0];
+                    repeat--;
+                    continue;
+                }
+                if (slot !== 0) {
+                    const picked = mtfList[slot];
+                    for (let k = slot; k !== 0; k--) {
+                        mtfList[k] = mtfList[k - 1];
+                    }
+                    mtfList[0] = picked;
+                    dest[idx++] = picked;
+                    slot = 0;
+                    continue;
+                }
+                slot = readSymbol(bitStream, tree, CODE_TOTAL);
+                if (slot <= RUN_SINGLE) {
+                    repeat = (slot + 1) << shift;
+                    slot = 0;
+                    shift++;
+                } else {
+                    slot--;
+                    shift = 0;
+                }
+            }
+
+            if (repeat !== 0) throw new Error('Répétition résiduelle non consommée');
+        };
+
+        const blockDecoder = {
+            decodeSection: function (rawArr, startOff, secLen) {
+                const bitStream = {
+                    input: rawArr,
+                    pos: startOff,
+                    end: startOff + secLen,
+                    curByte: 0,
+                    curMask: 0x100,
+                };
+
+                let outSize = 0;
+                let byteVal;
+                do {
+                    if (bitStream.pos >= bitStream.end) throw new Error('Taille décompressée manquante');
+                    byteVal = rawArr[bitStream.pos++];
+                    outSize = (outSize * 128) + (byteVal & 0x7f);
+                } while (byteVal & 0x80);
+                if (outSize === 0) throw new Error('Taille décompressée nulle');
+
+                const decoded = new Uint8Array(outSize);
+                const groupCount = pullBits(bitStream, GRP_WIDTH) + 1;
+                let sectorLen = outSize;
+                if (groupCount > 1) {
+                    sectorLen = (pullBits(bitStream, SEC_WIDTH) + 1) * SEC_SCALE;
+                }
+                const sectorCount = 1 + Math.floor((outSize - 1) / sectorLen);
+
+                const codeCount = pullBits(bitStream, EXTRA_WIDTH) + EXTRA_BASE;
+                const metaLens = new Uint8Array(CODE_TOTAL);
+                for (let i = 0; i < codeCount; i++) {
+                    metaLens[i] = pullBits(bitStream, CL_WIDTH);
+                }
+                const metaTree = makeTree(metaLens, CODE_TOTAL, CL_CAP);
+                const mtfState = Uint8Array.from(INIT_ORDER);
+
+                const allLens = new Uint8Array(SYM_MAX * groupCount);
+                expandMtfRuns(bitStream, metaTree, mtfState, allLens.length, SYM_MAX, allLens);
+
+                const groupTrees = [];
+                for (let g = 0; g < groupCount; g++) {
+                    groupTrees.push(makeTree(allLens.subarray(g * SYM_MAX, (g + 1) * SYM_MAX), SYM_MAX, LEN_CAP));
+                }
+
+                let sectorMap = null;
+                if (groupCount > 1) {
+                    const selLens = new Uint8Array(groupCount + 1);
+                    const selMtf = new Uint8Array(groupCount + 2);
+                    for (let i = 0; i < groupCount + 1; i++) {
+                        selLens[i] = pullBits(bitStream, GB_WIDTH);
+                        selMtf[i] = i;
+                    }
+                    const selTree = makeTree(selLens, groupCount + 1, GB_CAP);
+                    sectorMap = new Uint8Array(sectorCount);
+                    expandMtfRuns(bitStream, selTree, selMtf, sectorCount, 0, sectorMap);
+                }
+
+                let writePtr = 0;
+                for (let s = 0; s < sectorCount; s++) {
+                    let activeTree = groupTrees[0];
+                    if (groupCount > 1) {
+                        if (sectorMap[s] >= groupCount) throw new Error('Groupe secteur hors plage');
+                        activeTree = groupTrees[sectorMap[s]];
+                    }
+                    let rem = Math.min(sectorLen, outSize - writePtr);
+                    while (rem--) {
+                        decoded[writePtr++] = readSymbol(bitStream, activeTree, SYM_MAX);
+                    }
+                }
+
+                if (bitStream.pos !== bitStream.end) {
+                    throw new Error('Octets excédentaires dans la section secondaire');
+                }
+
+                return decoded;
+            },
+        };
+
+        return {
+            id: 0x01,
+            label: 'Huffman multi-table',
+            createSectionDecoders: function () {
+                return { data: blockDecoder, inst: blockDecoder, addr: blockDecoder };
+            },
+        };
+    }());
+
+    const lzmaCodec = (function () {
+        const XZ_HDR = [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00];
+        const XZ_HDR_LEN = 12;
+        const STATES = 12;
+        const POS_CAP = 16;
+        const POS_END_IDX = 14;
+        const FULL_DISTS = 128;
+        const MIN_MATCH = 2;
+
+        const L_C1 = 0;
+        const L_C2 = 1;
+        const L_LOW = 2;
+        const L_MID = L_LOW + POS_CAP * 8;
+        const L_HIGH = L_MID + POS_CAP * 8;
+        const L_TOTAL = L_HIGH + 256;
+
+        function RangeStream() {
+            this.seenHeader = false;
+            this.ring = new Uint8Array(0x10000);
+            this.ringUsed = 0;
+            this.winOrigin = 0;
+            this.applyConfig(0x5d);
+            this.clearProbs();
+        }
+
+        RangeStream.prototype.applyConfig = function (cfgByte) {
+            const lc = cfgByte % 9;
+            const rem = Math.floor(cfgByte / 9);
+            const lp = rem % 5;
+            const pb = Math.floor(rem / 5);
+            if (pb > 4 || lc + lp > 4) throw new Error('Paramètres LZMA invalides');
+            this.lc = lc;
+            this.lp = lp;
+            this.pb = pb;
+            this.litTable = new Uint16Array(0x300 << (lc + lp));
+        };
+
+        RangeStream.prototype.clearProbs = function () {
+            this.st = 0;
+            this.d0 = this.d1 = this.d2 = this.d3 = 0;
+            const alloc = (n) => new Uint16Array(n).fill(1024);
+            this.litTable.fill(1024);
+            this.pMatch = alloc(STATES * POS_CAP);
+            this.pRep = alloc(STATES);
+            this.pG0 = alloc(STATES);
+            this.pG1 = alloc(STATES);
+            this.pG2 = alloc(STATES);
+            this.pLong0 = alloc(STATES * POS_CAP);
+            this.pSlot = alloc(4 * 64);
+            this.pSpec = alloc(1 + FULL_DISTS - POS_END_IDX);
+            this.pAlign = alloc(16);
+            this.pLen = alloc(L_TOTAL);
+            this.pRepLen = alloc(L_TOTAL);
+        };
+
+        RangeStream.prototype.growRing = function (extra) {
+            const need = this.ringUsed + extra;
+            if (need > this.ring.length) {
+                const next = new Uint8Array(Math.max(need, this.ring.length * 2));
+                next.set(this.ring.subarray(0, this.ringUsed));
+                this.ring = next;
+            }
+        };
+
+        RangeStream.prototype.startCoder = function (src, at) {
+            if (src[at] !== 0) throw new Error('En-tête range coder LZMA invalide');
+            this.src = src;
+            this.span = 0xffffffff;
+            this.marker = (
+                (src[at + 1] << 24) |
+                (src[at + 2] << 16) |
+                (src[at + 3] << 8) |
+                src[at + 4]
+            ) >>> 0;
+            this.cursor = at + 5;
+        };
+
+        RangeStream.prototype.shiftCoder = function () {
+            if (this.span < 0x1000000) {
+                this.span = (this.span << 8) >>> 0;
+                this.marker = ((this.marker << 8) | this.src[this.cursor++]) >>> 0;
+            }
+        };
+
+        RangeStream.prototype.nextBit = function (table, slot) {
+            this.shiftCoder();
+            const prob = table[slot];
+            const split = (this.span >>> 11) * prob;
+            if (this.marker < split) {
+                this.span = split;
+                table[slot] = prob + ((2048 - prob) >> 5);
+                return 0;
+            }
+            this.span -= split;
+            this.marker -= split;
+            table[slot] = prob - (prob >> 5);
+            return 1;
+        };
+
+        RangeStream.prototype.rawBits = function (bits) {
+            let out = 0;
+            while (bits--) {
+                this.shiftCoder();
+                this.span = this.span >>> 1;
+                if (this.marker >= this.span) {
+                    this.marker -= this.span;
+                    out = out * 2 + 1;
+                } else {
+                    out = out * 2;
+                }
+            }
+            return out;
+        };
+
+        RangeStream.prototype.treeVal = function (table, base, bits) {
+            let node = 1;
+            for (let i = 0; i < bits; i++) {
+                node = (node << 1) + this.nextBit(table, base + node);
+            }
+            return node - (1 << bits);
+        };
+
+        RangeStream.prototype.revTreeVal = function (table, base, bits) {
+            let node = 1;
+            let sym = 0;
+            for (let i = 0; i < bits; i++) {
+                const b = this.nextBit(table, base + node);
+                node = (node << 1) + b;
+                sym |= b << i;
+            }
+            return sym;
+        };
+
+        RangeStream.prototype.readLen = function (table, pState) {
+            if (this.nextBit(table, L_C1) === 0) return this.treeVal(table, L_LOW + pState * 8, 3);
+            if (this.nextBit(table, L_C2) === 0) return 8 + this.treeVal(table, L_MID + pState * 8, 3);
+            return 16 + this.treeVal(table, L_HIGH, 8);
+        };
+
+        RangeStream.prototype.readDist = function (len) {
+            const ctx = len < 4 ? len : 3;
+            const slot = this.treeVal(this.pSlot, ctx * 64, 6);
+            if (slot < 4) return slot;
+            const extraBits = (slot >> 1) - 1;
+            let dist = (2 | (slot & 1)) * Math.pow(2, extraBits);
+            if (slot < POS_END_IDX) {
+                dist += this.revTreeVal(this.pSpec, dist - slot, extraBits);
+            } else {
+                dist += this.rawBits(extraBits - 4) * 16;
+                dist += this.revTreeVal(this.pAlign, 0, 4);
+            }
+            return dist;
+        };
+
+        RangeStream.prototype.unpackBlock = function (src, at, rawLen) {
+            this.startCoder(src, at);
+            const buf = this.ring;
+            let wPos = this.ringUsed;
+            const endPos = wPos + rawLen;
+            const origin = this.winOrigin;
+            const pbMask = (1 << this.pb) - 1;
+            const lpMask = (1 << this.lp) - 1;
+            const lc = this.lc;
+            let st = this.st;
+            let d0 = this.d0;
+            let d1 = this.d1;
+            let d2 = this.d2;
+            let d3 = this.d3;
+
+            while (wPos < endPos) {
+                const relPos = wPos - origin;
+                const pState = relPos & pbMask;
+
+                if (this.nextBit(this.pMatch, (st << 4) + pState) === 0) {
+                    const prev = relPos > 0 ? buf[wPos - 1] : 0;
+                    const litIdx = 0x300 * (((relPos & lpMask) << lc) + (prev >> (8 - lc)));
+                    let val = 1;
+                    if (st >= 7) {
+                        let refByte = buf[wPos - d0 - 1];
+                        do {
+                            const refBit = (refByte >> 7) & 1;
+                            refByte <<= 1;
+                            const bit = this.nextBit(this.litTable, litIdx + ((1 + refBit) << 8) + val);
+                            val = (val << 1) | bit;
+                            if (refBit !== bit) break;
+                        } while (val < 0x100);
+                    }
+                    while (val < 0x100) {
+                        val = (val << 1) | this.nextBit(this.litTable, litIdx + val);
+                    }
+                    buf[wPos++] = val & 0xff;
+                    st = st < 4 ? 0 : (st < 10 ? st - 3 : st - 6);
+                    continue;
+                }
+
+                let matchLen;
+                if (this.nextBit(this.pRep, st) === 0) {
+                    d3 = d2;
+                    d2 = d1;
+                    d1 = d0;
+                    matchLen = this.readLen(this.pLen, pState);
+                    st = st < 7 ? 7 : 10;
+                    d0 = this.readDist(matchLen);
+                } else {
+                    if (relPos === 0) throw new Error('Flux LZMA invalide au début');
+                    if (this.nextBit(this.pG0, st) === 0) {
+                        if (this.nextBit(this.pLong0, (st << 4) + pState) === 0) {
+                            if (d0 >= relPos) throw new Error('Distance LZMA hors fenêtre');
+                            buf[wPos] = buf[wPos - d0 - 1];
+                            wPos++;
+                            st = st < 7 ? 9 : 11;
+                            continue;
+                        }
+                    } else {
+                        let pick;
+                        if (this.nextBit(this.pG1, st) === 0) {
+                            pick = d1;
+                        } else {
+                            if (this.nextBit(this.pG2, st) === 0) {
+                                pick = d2;
+                            } else {
+                                pick = d3;
+                                d3 = d2;
+                            }
+                            d2 = d1;
+                        }
+                        d1 = d0;
+                        d0 = pick;
+                    }
+                    matchLen = this.readLen(this.pRepLen, pState);
+                    st = st < 7 ? 8 : 11;
+                }
+
+                matchLen += MIN_MATCH;
+                if (d0 >= relPos || wPos + matchLen > endPos) {
+                    throw new Error('Copie LZMA hors limites');
+                }
+                for (let k = 0; k < matchLen; k++, wPos++) {
+                    buf[wPos] = buf[wPos - d0 - 1];
+                }
+            }
+
+            this.st = st;
+            this.d0 = d0;
+            this.d1 = d1;
+            this.d2 = d2;
+            this.d3 = d3;
+            this.ringUsed = wPos;
+        };
+
+        RangeStream.prototype.decodeSection = function (rawArr, startOff, secLen) {
+            let p = startOff;
+            const limit = startOff + secLen;
+
+            let expected = 0;
+            let b;
+            do {
+                if (p >= limit) throw new Error('Taille LZMA tronquée');
+                b = rawArr[p++];
+                expected = (expected * 128) + (b & 0x7f);
+            } while (b & 0x80);
+            if (expected === 0) throw new Error('Taille LZMA nulle');
+
+            if (!this.seenHeader) {
+                for (let i = 0; i < XZ_HDR.length; i++) {
+                    if (rawArr[p + i] !== XZ_HDR[i]) throw new Error('En-tête XZ manquant');
+                }
+                p += XZ_HDR_LEN;
+                p += (rawArr[p] + 1) * 4;
+                this.seenHeader = true;
+            }
+
+            this.growRing(expected);
+            const fromIdx = this.ringUsed;
+            const toIdx = fromIdx + expected;
+
+            while (this.ringUsed < toIdx) {
+                if (p >= limit) throw new Error('Données LZMA2 incomplètes');
+                const ctrl = rawArr[p++];
+                if (ctrl === 0 || (ctrl > 2 && ctrl < 0x80)) {
+                    throw new Error('Bloc LZMA2 non supporté');
+                }
+
+                if (ctrl < 0x80) {
+                    if (ctrl === 1) this.winOrigin = this.ringUsed;
+                    const chunkLen = ((rawArr[p] << 8) | rawArr[p + 1]) + 1;
+                    p += 2;
+                    if (this.ringUsed + chunkLen > toIdx || p + chunkLen > limit) {
+                        throw new Error('Chunk brut LZMA2 invalide');
+                    }
+                    this.ring.set(rawArr.subarray(p, p + chunkLen), this.ringUsed);
+                    this.ringUsed += chunkLen;
+                    p += chunkLen;
+                } else {
+                    const plainLen = (((ctrl & 0x1f) << 16) | (rawArr[p] << 8) | rawArr[p + 1]) + 1;
+                    const packLen = ((rawArr[p + 2] << 8) | rawArr[p + 3]) + 1;
+                    p += 4;
+                    const modeBits = (ctrl >> 5) & 3;
+                    if (modeBits === 3) this.winOrigin = this.ringUsed;
+                    if (modeBits >= 2) this.applyConfig(rawArr[p++]);
+                    if (modeBits >= 1) this.clearProbs();
+
+                    if (this.ringUsed + plainLen > toIdx || p + packLen > limit) {
+                        throw new Error('Chunk compressé LZMA2 invalide');
+                    }
+                    this.unpackBlock(rawArr, p, plainLen);
+                    p += packLen;
+                }
+            }
+
+            return this.ring.slice(fromIdx, toIdx);
+        };
+
+        return {
+            id: 0x02,
+            label: 'LZMA',
+            createSectionDecoders: function () {
+                return { data: new RangeStream(), inst: new RangeStream(), addr: new RangeStream() };
+            },
+        };
+    }());
+
+    const codecsList = [huffmanCodec, lzmaCodec];
+
+    function DeltaReader(slice, startAt) {
+        this.fileSize = slice.fileSize;
+        this._u8array = slice._u8array;
+        this.offset = startAt || 0;
+        this.readU8 = slice.readU8;
+        this.readU32 = slice.readU32;
+        this.skip = slice.skip;
+        this.isEOF = slice.isEOF;
+        this.seek = slice.seek;
     }
 
-    function detectFormat(fileName, patchBytes) {
-        const lower = (fileName || '').toLowerCase();
+    DeltaReader.prototype.read7Bit = function () {
+        let acc = 0;
+        let cur = 0;
+        do {
+            cur = this.readU8();
+            acc = (acc << 7) + (cur & 0x7f);
+        } while (cur & 0x80);
+        return acc;
+    };
+
+    DeltaReader.prototype.parseWinMeta = function () {
+        const meta = {
+            indicator: this.readU8(),
+            sourceLength: 0,
+            sourcePosition: 0,
+            adler32: false,
+        };
+
+        if (meta.indicator & (WIN_SRC | WIN_TGT)) {
+            meta.sourceLength = this.read7Bit();
+            meta.sourcePosition = this.read7Bit();
+        }
+
+        meta.deltaLength = this.read7Bit();
+        meta.targetWindowLength = this.read7Bit();
+        meta.deltaIndicator = this.readU8();
+        if (meta.deltaIndicator & ~(SEC_DATA | SEC_INST | SEC_ADDR)) {
+            throw new Error('Drapeau de section inconnu: ' + meta.deltaIndicator);
+        }
+
+        meta.addRunDataLength = this.read7Bit();
+        meta.instructionsLength = this.read7Bit();
+        meta.addressesLength = this.read7Bit();
+
+        if (meta.indicator & WIN_CHK) {
+            meta.adler32 = this.readU32();
+        }
+
+        return meta;
+    };
+
+    DeltaReader.prototype.blitTo = function (destSlice, destPos, count) {
+        for (let i = 0; i < count; i++) {
+            destSlice._u8array[destPos + i] = this._u8array[this.offset + i];
+        }
+        this.skip(count);
+    };
+
+    function runDeltaWindowPatch(romBytes, patchBytes) {
+        if (
+            patchBytes.length < 4 ||
+            patchBytes[0] !== 0xd6 ||
+            patchBytes[1] !== 0xc3 ||
+            patchBytes[2] !== 0xc4
+        ) {
+            throw new Error('Signature XDELTA / VCDIFF invalide');
+        }
+
+        const patchSlice = new BinarySlice(patchBytes);
+        const romSlice = new BinarySlice(romBytes);
+        const reader = new DeltaReader(patchSlice);
+
+        reader.seek(4);
+        const topFlags = reader.readU8();
+
+        let chosenCodec;
+        if (topFlags & HDR_SEC) {
+            const codecId = reader.readU8();
+            chosenCodec = codecsList.find((c) => c.id === codecId);
+            if (!chosenCodec) {
+                throw new Error('Décompresseur secondaire non géré (id=' + codecId + ')');
+            }
+        }
+
+        if (topFlags & HDR_TBL) {
+            const customLen = reader.read7Bit();
+            if (customLen !== 0) {
+                throw new Error('Table de codes personnalisée non gérée');
+            }
+        }
+
+        if (topFlags & HDR_APP) {
+            const appLen = reader.read7Bit();
+            reader.skip(appLen);
+        }
+
+        const bodyStart = reader.offset;
+        let outTotal = 0;
+        while (!reader.isEOF()) {
+            const wm = reader.parseWinMeta();
+            outTotal += wm.targetWindowLength;
+            reader.skip(wm.addRunDataLength + wm.addressesLength + wm.instructionsLength);
+        }
+
+        const outSlice = new BinarySlice(outTotal);
+        reader.seek(bodyStart);
+
+        const activeDecoders = chosenCodec ? chosenCodec.createSectionDecoders() : null;
+        const addrCache = new OffsetMemory(4, 3);
+        let winBase = 0;
+
+        while (!reader.isEOF()) {
+            const wm = reader.parseWinMeta();
+            if (wm.deltaIndicator !== 0 && !chosenCodec) {
+                throw new Error('Section compressée sans décompresseur déclaré: ' + wm.deltaIndicator);
+            }
+
+            let curSecOff = reader.offset;
+
+            let dataStream;
+            if (wm.deltaIndicator & SEC_DATA) {
+                const raw = activeDecoders.data.decodeSection(reader._u8array, curSecOff, wm.addRunDataLength);
+                dataStream = new DeltaReader(new BinarySlice(raw));
+            } else {
+                dataStream = new DeltaReader(patchSlice, curSecOff);
+            }
+            curSecOff += wm.addRunDataLength;
+
+            let instStream;
+            if (wm.deltaIndicator & SEC_INST) {
+                const raw = activeDecoders.inst.decodeSection(reader._u8array, curSecOff, wm.instructionsLength);
+                instStream = new DeltaReader(new BinarySlice(raw));
+            } else {
+                instStream = new DeltaReader(patchSlice, curSecOff);
+            }
+            curSecOff += wm.instructionsLength;
+
+            let addrStream;
+            if (wm.deltaIndicator & SEC_ADDR) {
+                const raw = activeDecoders.addr.decodeSection(reader._u8array, curSecOff, wm.addressesLength);
+                addrStream = new DeltaReader(new BinarySlice(raw));
+            } else {
+                addrStream = new DeltaReader(patchSlice, curSecOff);
+            }
+
+            let writtenInWin = 0;
+            addrCache.reset(addrStream);
+
+            const instLimit = (wm.deltaIndicator & SEC_INST) ? instStream.fileSize : curSecOff;
+            while (instStream.offset < instLimit) {
+                const opIdx = instStream.readU8();
+                for (let slot = 0; slot < 2; slot++) {
+                    const step = baseOpTable[opIdx][slot];
+                    let span = step.size;
+                    if (span === 0 && step.type !== OP_NONE) {
+                        span = instStream.read7Bit();
+                    }
+
+                    if (step.type === OP_NONE) {
+                        continue;
+                    } else if (step.type === OP_PUT) {
+                        dataStream.blitTo(outSlice, writtenInWin + winBase, span);
+                        writtenInWin += span;
+                    } else if (step.type === OP_DUP) {
+                        const relAddr = addrCache.resolve(writtenInWin + wm.sourceLength, step.mode);
+                        let srcIdx = 0;
+                        let originBuf = null;
+                        if (relAddr < wm.sourceLength) {
+                            srcIdx = wm.sourcePosition + relAddr;
+                            if (wm.indicator & WIN_SRC) originBuf = romSlice;
+                            else if (wm.indicator & WIN_TGT) originBuf = outSlice;
+                        } else {
+                            srcIdx = winBase + (relAddr - wm.sourceLength);
+                            originBuf = outSlice;
+                        }
+                        let left = span;
+                        while (left--) {
+                            outSlice._u8array[winBase + writtenInWin++] = originBuf._u8array[srcIdx++];
+                        }
+                    } else if (step.type === OP_FILL) {
+                        const pattern = dataStream.readU8();
+                        const dstStart = winBase + writtenInWin;
+                        for (let j = 0; j < span; j++) {
+                            outSlice._u8array[dstStart + j] = pattern;
+                        }
+                        writtenInWin += span;
+                    } else {
+                        throw new Error('Opération inconnue');
+                    }
+                }
+            }
+
+            if (
+                wm.adler32 &&
+                wm.adler32 !== checksumAdler(outSlice._u8array, winBase, wm.targetWindowLength)
+            ) {
+                throw new Error('Somme Adler32 de fenêtre non conforme');
+            }
+
+            reader.skip(wm.addRunDataLength + wm.addressesLength + wm.instructionsLength);
+            winBase += wm.targetWindowLength;
+        }
+
+        const tag = chosenCodec ? ` (${chosenCodec.label})` : '';
+        return {
+            data: outSlice._u8array,
+            summary: `XDELTA${tag} prêt (${outSlice._u8array.length} octets)`,
+        };
+    }
+
+    function looksLikeAps(raw) {
+        if (raw.length < 5) return false;
+        const s5 = String.fromCharCode(...raw.slice(0, 5));
+        const s4 = String.fromCharCode(...raw.slice(0, 4));
+        return s5 === 'APS10' || s4 === 'APS1' || (raw[0] === 0x41 && raw[1] === 0x50 && raw[2] === 0x53);
+    }
+
+    function guessPatchType(name, raw) {
+        const lower = (name || '').toLowerCase();
         if (lower.endsWith('.ips')) return 'ips';
         if (lower.endsWith('.bps')) return 'bps';
         if (lower.endsWith('.ups')) return 'ups';
         if (lower.endsWith('.aps')) return 'aps';
-        if (
-            lower.endsWith('.xdelta') ||
-            lower.endsWith('.vcdiff') ||
-            lower.endsWith('.xdelta3') ||
-            lower.endsWith('.xd3') ||
-            lower.endsWith('.delta')
-        ) {
+        if (lower.endsWith('.xdelta') || lower.endsWith('.vcdiff') || lower.endsWith('.xdelta3')) {
             return 'xdelta';
         }
 
-        const header5 = String.fromCharCode(...patchBytes.slice(0, 5));
-        if (header5 === 'PATCH') return 'ips';
-        if (header5 === 'APS10') return 'aps';
-        if (header5 === 'BPS1\0' || String.fromCharCode(...patchBytes.slice(0, 4)) === 'BPS1') return 'bps';
-        if (String.fromCharCode(...patchBytes.slice(0, 4)) === 'UPS1') return 'ups';
-        if (String.fromCharCode(...patchBytes.slice(0, 4)) === 'APS1') return 'aps';
-        if (
-            patchBytes.length >= 4 &&
-            patchBytes[0] === 0xD6 &&
-            patchBytes[1] === 0xC3 &&
-            patchBytes[2] === 0xC4
-        ) {
-            return 'xdelta';
-        }
-        return 'auto-unknown';
+        const sig5 = String.fromCharCode(...raw.slice(0, 5));
+        if (sig5 === 'PATCH') return 'ips';
+        if (sig5 === 'BPS1\0' || String.fromCharCode(...raw.slice(0, 4)) === 'BPS1') return 'bps';
+        if (String.fromCharCode(...raw.slice(0, 4)) === 'UPS1') return 'ups';
+        if (looksLikeAps(raw)) return 'aps';
+        if (raw.length >= 4 && raw[0] === 0xd6 && raw[1] === 0xc3 && raw[2] === 0xc4) return 'xdelta';
+        return 'unknown';
     }
 
-    function applyIps(romBytes, patchBytes) {
-        const magic = String.fromCharCode(...patchBytes.slice(0, 5));
-        if (magic !== 'PATCH') {
-            throw new Error('Invalid IPS header (expected "PATCH")');
+    function runIpsPatch(romBytes, patchBytes) {
+        if (String.fromCharCode(...patchBytes.slice(0, 5)) !== 'PATCH') {
+            throw new Error('En-tête IPS invalide');
         }
 
-        let offset = 5;
-        let out = new Uint8Array(romBytes);
+        let ptr = 5;
+        let targetBuf = new Uint8Array(romBytes);
 
-        function ensureCapacity(targetLen) {
-            if (targetLen <= out.length) return;
-            const next = new Uint8Array(targetLen);
-            next.set(out);
-            out = next;
+        function growTarget(minSize) {
+            if (minSize <= targetBuf.length) return;
+            const expanded = new Uint8Array(minSize);
+            expanded.set(targetBuf);
+            targetBuf = expanded;
         }
 
-        while (offset + 3 <= patchBytes.length) {
-            const marker = String.fromCharCode(...patchBytes.slice(offset, offset + 3));
-            if (marker === 'EOF') {
-                offset += 3;
-                if (offset + 3 === patchBytes.length) {
-                    const truncSize = readU24BE(patchBytes, offset);
-                    out = out.slice(0, truncSize);
+        while (ptr + 3 <= patchBytes.length) {
+            const tag = String.fromCharCode(...patchBytes.slice(ptr, ptr + 3));
+            if (tag === 'EOF') {
+                ptr += 3;
+                if (ptr + 3 === patchBytes.length) {
+                    const cutSize = u24Big(patchBytes, ptr);
+                    targetBuf = targetBuf.slice(0, cutSize);
                 }
-                return { bytes: out, info: `IPS applied (${out.length} bytes)` };
+                return { data: targetBuf, summary: `IPS prêt (${targetBuf.length} octets)` };
             }
 
-            const recOffset = readU24BE(patchBytes, offset);
-            offset += 3;
-            const size = readU16BE(patchBytes, offset);
-            offset += 2;
+            const seekAt = u24Big(patchBytes, ptr);
+            ptr += 3;
+            const chunkSize = u16Big(patchBytes, ptr);
+            ptr += 2;
 
-            if (size === 0) {
-                if (offset + 2 > patchBytes.length) throw new Error('Invalid IPS RLE record');
-                const rleLen = readU16BE(patchBytes, offset);
-                offset += 2;
-                if (offset + 1 > patchBytes.length) throw new Error('Missing IPS RLE fill byte');
-                const fillByte = patchBytes[offset++];
-                ensureCapacity(recOffset + rleLen);
-                out.fill(fillByte, recOffset, recOffset + rleLen);
+            if (chunkSize === 0) {
+                if (ptr + 2 > patchBytes.length) throw new Error('Bloc RLE IPS tronqué');
+                const repeatLen = u16Big(patchBytes, ptr);
+                ptr += 2;
+                if (ptr + 1 > patchBytes.length) throw new Error('Octet RLE IPS manquant');
+                const filler = patchBytes[ptr++];
+                growTarget(seekAt + repeatLen);
+                targetBuf.fill(filler, seekAt, seekAt + repeatLen);
             } else {
-                if (offset + size > patchBytes.length) throw new Error('Truncated IPS data record');
-                ensureCapacity(recOffset + size);
-                out.set(patchBytes.subarray(offset, offset + size), recOffset);
-                offset += size;
+                if (ptr + chunkSize > patchBytes.length) throw new Error('Bloc IPS tronqué');
+                growTarget(seekAt + chunkSize);
+                targetBuf.set(patchBytes.subarray(ptr, ptr + chunkSize), seekAt);
+                ptr += chunkSize;
             }
         }
 
-        throw new Error('IPS patch missing EOF marker');
+        throw new Error('Marqueur EOF absent du patch IPS');
     }
 
-    function applyBps(romBytes, patchBytes) {
-        if (patchBytes.length < 12) throw new Error('BPS patch too short');
-        const magic = String.fromCharCode(...patchBytes.slice(0, 4));
-        if (magic !== 'BPS1') throw new Error('Invalid BPS magic (expected "BPS1")');
-
-        const patchCrcExpected = readU32LE(patchBytes, patchBytes.length - 4);
-        const patchCrcActual = crc32(patchBytes, 0, patchBytes.length - 4);
-        if (patchCrcExpected !== patchCrcActual) {
-            throw new Error('BPS patch checksum (CRC32) mismatch');
+    function runApsPatch(romBytes, patchBytes) {
+        if (!looksLikeAps(patchBytes)) {
+            throw new Error('En-tête APS invalide');
         }
 
-        const sourceCrcExpected = readU32LE(patchBytes, patchBytes.length - 12);
-        const targetCrcExpected = readU32LE(patchBytes, patchBytes.length - 8);
-        const sourceCrcActual = crc32(romBytes);
-        if (sourceCrcExpected !== sourceCrcActual) {
-            throw new Error(
-                `Source ROM CRC32 mismatch (expected ${sourceCrcExpected.toString(16).padStart(8, '0')}, got ${sourceCrcActual.toString(16).padStart(8, '0')})`
-            );
+        let ptr = 5;
+        let targetBuf = new Uint8Array(romBytes);
+        let chunksDone = 0;
+
+        function growTarget(minSize) {
+            if (minSize <= targetBuf.length) return;
+            const expanded = new Uint8Array(minSize);
+            expanded.set(targetBuf);
+            targetBuf = expanded;
         }
 
-        const state = { offset: 4 };
-        const sourceSize = decodeVlq(patchBytes, state);
-        const targetSize = decodeVlq(patchBytes, state);
-        const metaSize = decodeVlq(patchBytes, state);
-        state.offset += metaSize;
+        while (ptr + 5 <= patchBytes.length) {
+            const rawSeek = u32Little(patchBytes, ptr);
+            ptr += 4;
+            const kind = patchBytes[ptr++];
 
-        if (sourceSize !== romBytes.length) {
-            throw new Error(`Source ROM size mismatch (${romBytes.length} vs ${sourceSize})`);
-        }
+            if (rawSeek === 0xFFFFFFFF && kind === 0xFF) break;
 
-        const target = new Uint8Array(targetSize);
-        let outputOffset = 0;
-        let sourceRelOffset = 0;
-        let targetRelOffset = 0;
-        const footerStart = patchBytes.length - 12;
+            const scaled = (rawSeek & 0x80000000) !== 0;
+            const destOffset = scaled ? ((rawSeek & 0x7FFFFFFF) * 0x10000) : rawSeek;
 
-        while (state.offset < footerStart) {
-            const cmd = decodeVlq(patchBytes, state);
-            const action = cmd & 3;
-            const length = (cmd >>> 2) + 1;
-
-            if (action === 0) {
-                for (let i = 0; i < length; i++) {
-                    target[outputOffset] = outputOffset < romBytes.length ? romBytes[outputOffset] : 0;
-                    outputOffset++;
+            if (kind === 0x00) {
+                if (ptr + 3 > patchBytes.length) throw new Error('Bloc RLE APS tronqué');
+                const len = (patchBytes[ptr] | (patchBytes[ptr + 1] << 8)) >>> 0;
+                ptr += 2;
+                const val = patchBytes[ptr++];
+                growTarget(destOffset + len);
+                targetBuf.fill(val, destOffset, destOffset + len);
+                chunksDone++;
+            } else if (kind === 0x01) {
+                if (ptr + 2 > patchBytes.length) throw new Error('Taille étendue APS tronquée');
+                const len = (patchBytes[ptr] | (patchBytes[ptr + 1] << 8)) >>> 0;
+                ptr += 2;
+                if (ptr + len > patchBytes.length) throw new Error('Données étendues APS tronquées');
+                growTarget(destOffset + len);
+                targetBuf.set(patchBytes.subarray(ptr, ptr + len), destOffset);
+                ptr += len;
+                chunksDone++;
+            } else {
+                const len = kind;
+                if (ptr + len > patchBytes.length) {
+                    throw new Error(`Bloc APS tronqué à 0x${destOffset.toString(16)}`);
                 }
-            } else if (action === 1) {
-                if (state.offset + length > footerStart) throw new Error('BPS TargetRead overflow');
-                target.set(patchBytes.subarray(state.offset, state.offset + length), outputOffset);
-                state.offset += length;
-                outputOffset += length;
-            } else if (action === 2) {
-                const rawOffset = decodeVlq(patchBytes, state);
-                const sign = (rawOffset & 1) ? -1 : 1;
-                sourceRelOffset += sign * (rawOffset >>> 1);
-                if (sourceRelOffset < 0 || sourceRelOffset + length > romBytes.length) {
-                    throw new Error('BPS SourceCopy out of bounds');
-                }
-                target.set(romBytes.subarray(sourceRelOffset, sourceRelOffset + length), outputOffset);
-                outputOffset += length;
-                sourceRelOffset += length;
-            } else if (action === 3) {
-                const rawOffset = decodeVlq(patchBytes, state);
-                const sign = (rawOffset & 1) ? -1 : 1;
-                targetRelOffset += sign * (rawOffset >>> 1);
-                if (targetRelOffset < 0 || targetRelOffset >= outputOffset) {
-                    throw new Error('BPS TargetCopy out of bounds');
-                }
-                for (let i = 0; i < length; i++) {
-                    target[outputOffset] = target[targetRelOffset + i];
-                    outputOffset++;
-                }
-                targetRelOffset += length;
+                growTarget(destOffset + len);
+                targetBuf.set(patchBytes.subarray(ptr, ptr + len), destOffset);
+                ptr += len;
+                chunksDone++;
             }
         }
 
-        const targetCrcActual = crc32(target);
-        if (targetCrcExpected !== targetCrcActual) {
-            throw new Error('Patched output CRC32 mismatch');
-        }
-
-        return { bytes: target, info: `BPS verified & applied (${target.length} bytes)` };
+        if (chunksDone === 0) throw new Error('Aucun bloc trouvé dans le patch APS');
+        return { data: targetBuf, summary: `APS prêt (${chunksDone} blocs, ${targetBuf.length} octets)` };
     }
 
-    function applyUps(romBytes, patchBytes) {
-        if (patchBytes.length < 16) throw new Error('UPS patch too short');
-        const magic = String.fromCharCode(...patchBytes.slice(0, 4));
-        if (magic !== 'UPS1') throw new Error('Invalid UPS magic (expected "UPS1")');
-
-        const patchCrcExpected = readU32LE(patchBytes, patchBytes.length - 4);
-        const patchCrcActual = crc32(patchBytes, 0, patchBytes.length - 4);
-        if (patchCrcExpected !== patchCrcActual) {
-            throw new Error('UPS patch checksum (CRC32) mismatch');
+    function runBpsPatch(romBytes, patchBytes) {
+        if (patchBytes.length < 12) throw new Error('Patch BPS trop court');
+        if (String.fromCharCode(...patchBytes.slice(0, 4)) !== 'BPS1') {
+            throw new Error('Signature BPS invalide');
         }
 
-        const sourceCrcExpected = readU32LE(patchBytes, patchBytes.length - 12);
-        const targetCrcExpected = readU32LE(patchBytes, patchBytes.length - 8);
-        const sourceCrcActual = crc32(romBytes);
-        if (sourceCrcExpected !== sourceCrcActual) {
+        const expectedPatchSum = u32Little(patchBytes, patchBytes.length - 4);
+        const actualPatchSum = hashCrc32(patchBytes, 0, patchBytes.length - 4);
+        if (expectedPatchSum !== actualPatchSum) throw new Error('CRC32 du patch BPS invalide');
+
+        const expectedSrcSum = u32Little(patchBytes, patchBytes.length - 12);
+        const expectedOutSum = u32Little(patchBytes, patchBytes.length - 8);
+        const actualSrcSum = hashCrc32(romBytes);
+        if (expectedSrcSum !== actualSrcSum) {
             throw new Error(
-                `Source ROM CRC32 mismatch (expected ${sourceCrcExpected.toString(16).padStart(8, '0')}, got ${sourceCrcActual.toString(16).padStart(8, '0')})`
+                `CRC32 source différent (attendu ${expectedSrcSum.toString(16).padStart(8, '0')}, reçu ${actualSrcSum.toString(16).padStart(8, '0')})`
             );
         }
 
-        const state = { offset: 4 };
-        const sourceSize = decodeVlq(patchBytes, state);
-        const targetSize = decodeVlq(patchBytes, state);
+        const cursor = { offset: 4 };
+        const srcLen = readVarInt(patchBytes, cursor);
+        const outLen = readVarInt(patchBytes, cursor);
+        const metaLen = readVarInt(patchBytes, cursor);
+        cursor.offset += metaLen;
 
-        if (sourceSize !== romBytes.length) {
-            throw new Error(`Source ROM size mismatch (${romBytes.length} vs ${sourceSize})`);
+        if (srcLen !== romBytes.length) {
+            throw new Error(`Taille ROM incompatible (${romBytes.length} vs ${srcLen})`);
         }
 
-        const out = new Uint8Array(targetSize);
-        const minLen = Math.min(sourceSize, targetSize);
-        for (let i = 0; i < minLen; i++) {
-            out[i] = romBytes[i];
+        const outBuf = new Uint8Array(outLen);
+        let outCursor = 0;
+        let srcRel = 0;
+        let outRel = 0;
+        const bodyEnd = patchBytes.length - 12;
+
+        while (cursor.offset < bodyEnd) {
+            const cmd = readVarInt(patchBytes, cursor);
+            const code = cmd & 3;
+            const runLen = (cmd >>> 2) + 1;
+
+            if (code === 0) {
+                for (let i = 0; i < runLen; i++) {
+                    outBuf[outCursor] = outCursor < romBytes.length ? romBytes[outCursor] : 0;
+                    outCursor++;
+                }
+            } else if (code === 1) {
+                if (cursor.offset + runLen > bodyEnd) throw new Error('Lecture cible BPS hors limites');
+                outBuf.set(patchBytes.subarray(cursor.offset, cursor.offset + runLen), outCursor);
+                cursor.offset += runLen;
+                outCursor += runLen;
+            } else if (code === 2) {
+                const rawDelta = readVarInt(patchBytes, cursor);
+                const sign = (rawDelta & 1) ? -1 : 1;
+                srcRel += sign * (rawDelta >>> 1);
+                if (srcRel < 0 || srcRel + runLen > romBytes.length) throw new Error('Copie source BPS hors limites');
+                outBuf.set(romBytes.subarray(srcRel, srcRel + runLen), outCursor);
+                outCursor += runLen;
+                srcRel += runLen;
+            } else if (code === 3) {
+                const rawDelta = readVarInt(patchBytes, cursor);
+                const sign = (rawDelta & 1) ? -1 : 1;
+                outRel += sign * (rawDelta >>> 1);
+                if (outRel < 0 || outRel >= outCursor) throw new Error('Copie cible BPS hors limites');
+                for (let i = 0; i < runLen; i++) {
+                    outBuf[outCursor] = outBuf[outRel + i];
+                    outCursor++;
+                }
+                outRel += runLen;
+            }
+        }
+
+        const actualOutSum = hashCrc32(outBuf);
+        if (expectedOutSum !== actualOutSum) throw new Error('CRC32 final non conforme');
+
+        return { data: outBuf, summary: `BPS validé et prêt (${outBuf.length} octets)` };
+    }
+
+    function runUpsPatch(romBytes, patchBytes) {
+        if (patchBytes.length < 16) throw new Error('Patch UPS trop court');
+        if (String.fromCharCode(...patchBytes.slice(0, 4)) !== 'UPS1') {
+            throw new Error('Signature UPS invalide');
+        }
+
+        const expectedPatchSum = u32Little(patchBytes, patchBytes.length - 4);
+        const actualPatchSum = hashCrc32(patchBytes, 0, patchBytes.length - 4);
+        if (expectedPatchSum !== actualPatchSum) throw new Error('CRC32 du patch UPS invalide');
+
+        const expectedSrcSum = u32Little(patchBytes, patchBytes.length - 12);
+        const expectedOutSum = u32Little(patchBytes, patchBytes.length - 8);
+        const actualSrcSum = hashCrc32(romBytes);
+        if (expectedSrcSum !== actualSrcSum) {
+            throw new Error(
+                `CRC32 source différent (attendu ${expectedSrcSum.toString(16).padStart(8, '0')}, reçu ${actualSrcSum.toString(16).padStart(8, '0')})`
+            );
+        }
+
+        const cursor = { offset: 4 };
+        const srcLen = readVarInt(patchBytes, cursor);
+        const outLen = readVarInt(patchBytes, cursor);
+
+        if (srcLen !== romBytes.length) {
+            throw new Error(`Taille ROM incompatible (${romBytes.length} vs ${srcLen})`);
+        }
+
+        const outBuf = new Uint8Array(outLen);
+        const common = Math.min(srcLen, outLen);
+        for (let i = 0; i < common; i++) {
+            outBuf[i] = romBytes[i];
         }
 
         let pos = 0;
-        const bodyEnd = patchBytes.length - 12;
+        const limit = patchBytes.length - 12;
 
-        while (state.offset < bodyEnd) {
-            const delta = decodeVlq(patchBytes, state);
-            pos += delta;
-
-            while (state.offset < bodyEnd) {
-                const xorByte = patchBytes[state.offset++];
-                if (xorByte === 0) {
+        while (cursor.offset < limit) {
+            pos += readVarInt(patchBytes, cursor);
+            while (cursor.offset < limit) {
+                const maskByte = patchBytes[cursor.offset++];
+                if (maskByte === 0) {
                     pos++;
                     break;
                 }
-                if (pos < out.length) {
-                    out[pos] ^= xorByte;
-                }
+                if (pos < outBuf.length) outBuf[pos] ^= maskByte;
                 pos++;
             }
         }
 
-        const targetCrcActual = crc32(out);
-        if (targetCrcExpected !== targetCrcActual) {
-            throw new Error('Patched output CRC32 mismatch');
-        }
+        const actualOutSum = hashCrc32(outBuf);
+        if (expectedOutSum !== actualOutSum) throw new Error('CRC32 final non conforme');
 
-        return { bytes: out, info: `UPS verified & applied (${out.length} bytes)` };
+        return { data: outBuf, summary: `UPS validé et prêt (${outBuf.length} octets)` };
     }
 
-    // Supports APS10 (N64) and APS1 (GBA) block patches (65536-byte / 0x10000 blocks)
-    function applyAps(romBytes, patchBytes) {
-        if (patchBytes.length < 9) throw new Error('APS patch too short');
-
-        const magic5 = String.fromCharCode(...patchBytes.slice(0, 5));
-        const magic4 = String.fromCharCode(...patchBytes.slice(0, 4));
-        const BLOCK_SIZE = 0x10000;
-
-        let isN64 = false;
-        let offset = 0;
-        let targetSize = 0;
-
-        if (magic5 === 'APS10') {
-            isN64 = true;
-            offset = 5;
-            if (patchBytes.length < 13) throw new Error('APS10 header truncated');
-            targetSize = readU32LE(patchBytes, offset);
-            offset += 4;
-        } else if (magic4 === 'APS1') {
-            isN64 = false;
-            offset = 4;
-            if (patchBytes.length < 8) throw new Error('APS1 header truncated');
-            targetSize = readU32LE(patchBytes, offset);
-            offset += 4;
-        } else {
-            throw new Error('Invalid APS header (expected "APS10" or "APS1")');
-        }
-
-        const finalLen = targetSize > 0 ? targetSize : romBytes.length;
-        const out = new Uint8Array(finalLen);
-        out.set(romBytes.subarray(0, Math.min(romBytes.length, finalLen)));
-
-        let blockCount = 0;
-
-        while (offset < patchBytes.length) {
-            if (offset + 4 > patchBytes.length) {
-                throw new Error('Truncated APS block index');
-            }
-            const blockIndex = isN64 ? readU32BE(patchBytes, offset) : readU32LE(patchBytes, offset);
-            offset += 4;
-
-            if (offset >= patchBytes.length) {
-                throw new Error('Truncated APS block length');
-            }
-            const rawLen = patchBytes[offset++];
-            const patchLen = rawLen === 0 ? 256 : rawLen;
-
-            if (offset + patchLen > patchBytes.length) {
-                throw new Error('Truncated APS block patch data');
-            }
-
-            const blockStart = blockIndex * BLOCK_SIZE;
-            if (blockStart + patchLen > out.length) {
-                throw new Error(`APS block writes past output size (${blockStart + patchLen} > ${out.length})`);
-            }
-
-            for (let i = 0; i < patchLen; i++) {
-                out[blockStart + i] ^= patchBytes[offset + i];
-            }
-
-            offset += patchLen;
-            blockCount++;
-        }
-
-        return {
-            bytes: out,
-            info: `APS (${isN64 ? 'APS10 N64' : 'APS1 GBA'}) applied (${blockCount} block${blockCount === 1 ? '' : 's'}, ${out.length} bytes)`
-        };
-    }
-
-    function buildDefaultVcdiffCodeTable() {
-        const table = new Array(256);
-        let idx = 0;
-
-        table[idx++] = [2, 0, 0, 0, 0, 0];
-
-        for (let size = 0; size <= 17; size++) {
-            table[idx++] = [1, size, 0, 0, 0, 0];
-        }
-
-        for (let mode = 0; mode <= 8; mode++) {
-            table[idx++] = [3, 0, mode, 0, 0, 0];
-            for (let size = 4; size <= 18; size++) {
-                table[idx++] = [3, size, mode, 0, 0, 0];
-            }
-        }
-
-        for (let mode = 0; mode <= 5; mode++) {
-            for (let addSize = 1; addSize <= 4; addSize++) {
-                for (let copySize = 4; copySize <= 6; copySize++) {
-                    table[idx++] = [1, addSize, 0, 3, copySize, mode];
-                }
-            }
-        }
-
-        for (let mode = 6; mode <= 8; mode++) {
-            for (let addSize = 1; addSize <= 4; addSize++) {
-                table[idx++] = [1, addSize, 0, 3, 4, mode];
-            }
-        }
-
-        for (let mode = 0; mode <= 8; mode++) {
-            table[idx++] = [3, 4, mode, 1, 1, 0];
-        }
-
-        return table;
-    }
-
-    const DEFAULT_VCDIFF_TABLE = buildDefaultVcdiffCodeTable();
-
-    class BitReader {
-        constructor(bytes, start = 0, end = bytes.length) {
-            this.bytes = bytes;
-            this.pos = start;
-            this.end = end;
-            this.buf = 0;
-            this.bitsLeft = 0;
-        }
-
-        readBit() {
-            if (this.bitsLeft === 0) {
-                if (this.pos >= this.end) throw new Error('Unexpected EOF reading VCDIFF bit stream');
-                this.buf = this.bytes[this.pos++];
-                this.bitsLeft = 8;
-            }
-            this.bitsLeft--;
-            return (this.buf >>> this.bitsLeft) & 1;
-        }
-
-        readBits(count) {
-            let val = 0;
-            for (let i = 0; i < count; i++) {
-                val = (val << 1) | this.readBit();
-            }
-            return val;
-        }
-    }
-
-    function decodeFgkSection(bytes, expectedLen) {
-        if (expectedLen === 0) return new Uint8Array(0);
-        const br = new BitReader(bytes, 0, bytes.length);
-        const NYT = 256;
-        const MAX_NODES = 513;
-
-        const parent = new Int32Array(MAX_NODES).fill(-1);
-        const left = new Int32Array(MAX_NODES).fill(-1);
-        const right = new Int32Array(MAX_NODES).fill(-1);
-        const weight = new Uint32Array(MAX_NODES);
-        const symbol = new Int32Array(MAX_NODES).fill(-1);
-        const symToNode = new Int32Array(257).fill(-1);
-
-        let root = 0;
-        let nextNode = 1;
-        symbol[root] = NYT;
-        symToNode[NYT] = root;
-
-        function swapNodes(a, b) {
-            if (a === b || a === root || b === root) return;
-            const pa = parent[a];
-            const pb = parent[b];
-            if (left[pa] === a) left[pa] = b; else right[pa] = b;
-            if (left[pb] === b) left[pb] = a; else right[pb] = a;
-            parent[a] = pb;
-            parent[b] = pa;
-        }
-
-        function updateTree(sym) {
-            let node = symToNode[sym];
-            if (node === -1) {
-                const nyt = symToNode[NYT];
-                const newInternal = nextNode++;
-                const newLeaf = nextNode++;
-
-                const p = parent[nyt];
-                if (p !== -1) {
-                    if (left[p] === nyt) left[p] = newInternal;
-                    else right[p] = newInternal;
-                } else {
-                    root = newInternal;
-                }
-
-                parent[newInternal] = p;
-                left[newInternal] = nyt;
-                right[newInternal] = newLeaf;
-                symbol[newInternal] = -1;
-                weight[newInternal] = 1;
-
-                parent[newLeaf] = newInternal;
-                symbol[newLeaf] = sym;
-                weight[newLeaf] = 1;
-                symToNode[sym] = newLeaf;
-
-                parent[nyt] = newInternal;
-                node = parent[newInternal];
-            }
-
-            while (node !== -1) {
-                const w = weight[node];
-                let highest = node;
-                for (let i = 0; i < nextNode; i++) {
-                    if (i !== root && weight[i] === w && weight[highest] < w) {
-                        highest = i;
-                    }
-                }
-                if (highest !== node && parent[node] !== highest) {
-                    swapNodes(node, highest);
-                }
-                weight[node]++;
-                node = parent[node];
-            }
-        }
-
-        const out = new Uint8Array(expectedLen);
-        for (let i = 0; i < expectedLen; i++) {
-            let curr = root;
-            while (left[curr] !== -1 || right[curr] !== -1) {
-                const bit = br.readBit();
-                curr = bit === 0 ? left[curr] : right[curr];
-                if (curr === -1) throw new Error('Corrupt FGK Huffman tree path');
-            }
-            let sym = symbol[curr];
-            if (sym === NYT) {
-                sym = br.readBits(8);
-            }
-            out[i] = sym & 0xFF;
-            updateTree(sym);
-        }
-        return out;
-    }
-
-    function decompressSecondarySection(sectionBytes, expectedLen) {
-        if (expectedLen === 0) return new Uint8Array(0);
-        if (sectionBytes.length === 0) throw new Error('Empty secondary compressed section');
-
-        const compId = sectionBytes[0];
-        const payload = sectionBytes.subarray(1);
-
-        if (compId === 0) {
-            return payload.subarray(0, expectedLen);
-        }
-
-        if (compId === 1) {
-            return decodeFgkSection(payload, expectedLen);
-        }
-
-        if (compId === 2) {
-            if (typeof window !== 'undefined' && window.LZMA && typeof window.LZMA.decompress === 'function') {
-                const dec = window.LZMA.decompress(payload);
-                const bytes = dec instanceof Uint8Array ? dec : new Uint8Array(dec);
-                return bytes.subarray(0, expectedLen);
-            }
-            throw new Error('XDELTA3 LZMA secondary compression requires window.LZMA decoder');
-        }
-
-        throw new Error(`Unsupported VCDIFF secondary compressor ID: ${compId}`);
-    }
-
-    function parseCustomCodeTable(tableBytes) {
-        if (tableBytes.length < 1 + 256 * 2) {
-            throw new Error('Custom VCDIFF code table too short');
-        }
-        const st = { offset: 0 };
-        const nearCount = tableBytes[st.offset++];
-        const sameCount = tableBytes[st.offset++];
-        const table = new Array(256);
-
-        for (let i = 0; i < 256; i++) {
-            const t1 = tableBytes[st.offset++];
-            const t2 = tableBytes[st.offset++];
-            table[i] = [t1 & 0x03, 0, 0, t2 & 0x03, 0, 0];
-        }
-        for (let i = 0; i < 256; i++) {
-            table[i][1] = tableBytes[st.offset++];
-        }
-        for (let i = 0; i < 256; i++) {
-            table[i][4] = tableBytes[st.offset++];
-        }
-        for (let i = 0; i < 256; i++) {
-            const m1 = tableBytes[st.offset++];
-            const m2 = tableBytes[st.offset++];
-            table[i][2] = m1;
-            table[i][5] = m2;
-        }
-
-        return {
-            table,
-            sNear: nearCount || 4,
-            sSame: sameCount || 3,
-        };
-    }
-
-    function applyXdelta(romBytes, patchBytes) {
-        if (patchBytes.length < 5) throw new Error('XDELTA/VCDIFF patch too short');
-        if (patchBytes[0] !== 0xD6 || patchBytes[1] !== 0xC3 || patchBytes[2] !== 0xC4) {
-            throw new Error('Invalid VCDIFF/XDELTA header magic (expected D6 C3 C4)');
-        }
-
-        const version = patchBytes[3];
-        if (version !== 0x00 && version !== 0x53) {
-            throw new Error(`Unsupported VCDIFF version byte: 0x${version.toString(16)}`);
-        }
-
-        const hdrIndicator = patchBytes[4];
-        const VCD_DECOMPRESS = 0x01;
-        const VCD_CODETABLE = 0x02;
-        const VCD_APPHEADER = 0x04;
-
-        let codeTable = DEFAULT_VCDIFF_TABLE;
-        let sNear = 4;
-        let sSame = 3;
-
-        const state = { offset: 5 };
-
-        if ((hdrIndicator & VCD_DECOMPRESS) !== 0) {
-            const compInfoLen = decodeVcdiffInt(patchBytes, state);
-            if (state.offset + compInfoLen > patchBytes.length) {
-                throw new Error('Truncated VCDIFF secondary compressor header');
-            }
-            state.offset += compInfoLen;
-        }
-
-        if ((hdrIndicator & VCD_CODETABLE) !== 0) {
-            const codeTableLen = decodeVcdiffInt(patchBytes, state);
-            if (state.offset + codeTableLen > patchBytes.length) {
-                throw new Error('Truncated VCDIFF custom code table');
-            }
-            const parsed = parseCustomCodeTable(patchBytes.subarray(state.offset, state.offset + codeTableLen));
-            codeTable = parsed.table;
-            sNear = parsed.sNear;
-            sSame = parsed.sSame;
-            state.offset += codeTableLen;
-        }
-
-        if ((hdrIndicator & VCD_APPHEADER) !== 0) {
-            const appHeaderLen = decodeVcdiffInt(patchBytes, state);
-            if (state.offset + appHeaderLen > patchBytes.length) {
-                throw new Error('Truncated VCDIFF application header');
-            }
-            state.offset += appHeaderLen;
-        }
-
-        const VCD_SOURCE = 0x01;
-        const VCD_TARGET = 0x02;
-        const VCD_ADLER32 = 0x04;
-
-        const VCD_INST_COMPRESS = 0x01;
-        const VCD_DATA_COMPRESS = 0x02;
-        const VCD_ADDR_COMPRESS = 0x04;
-
-        const VCD_SELF = 0;
-        const VCD_HERE = 1;
-
-        const outputChunks = [];
-        let totalOutputSize = 0;
-        let windowCount = 0;
-
-        while (state.offset < patchBytes.length) {
-            const winIndicator = patchBytes[state.offset++];
-            let sourceSegmentLen = 0;
-            let sourceSegmentPos = 0;
-            let hasSource = false;
-            let hasTarget = false;
-
-            if ((winIndicator & VCD_SOURCE) !== 0) {
-                hasSource = true;
-                sourceSegmentLen = decodeVcdiffInt(patchBytes, state);
-                sourceSegmentPos = decodeVcdiffInt(patchBytes, state);
-                if (sourceSegmentPos + sourceSegmentLen > romBytes.length) {
-                    throw new Error('VCDIFF source window exceeds source ROM size');
-                }
-            } else if ((winIndicator & VCD_TARGET) !== 0) {
-                hasTarget = true;
-                sourceSegmentLen = decodeVcdiffInt(patchBytes, state);
-                sourceSegmentPos = decodeVcdiffInt(patchBytes, state);
-            }
-
-            const deltaEncodingLen = decodeVcdiffInt(patchBytes, state);
-            const deltaStart = state.offset;
-            const deltaEnd = deltaStart + deltaEncodingLen;
-            if (deltaEnd > patchBytes.length) {
-                throw new Error('Truncated VCDIFF window delta encoding');
-            }
-
-            const hasAdler = (winIndicator & VCD_ADLER32) !== 0;
-            const windowBodyEnd = hasAdler ? deltaEnd - 4 : deltaEnd;
-            if (windowBodyEnd < deltaStart) {
-                throw new Error('Invalid VCDIFF delta encoding length with Adler32');
-            }
-
-            const targetWindowLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
-            const deltaIndicator = patchBytes[state.offset++];
-
-            const dataSectionLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
-            const instSectionLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
-            const addrSectionLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
-
-            let origDataLen = dataSectionLen;
-            let origInstLen = instSectionLen;
-            let origAddrLen = addrSectionLen;
-
-            if ((deltaIndicator & VCD_DATA_COMPRESS) !== 0) {
-                origDataLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
-            }
-            if ((deltaIndicator & VCD_INST_COMPRESS) !== 0) {
-                origInstLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
-            }
-            if ((deltaIndicator & VCD_ADDR_COMPRESS) !== 0) {
-                origAddrLen = decodeVcdiffInt(patchBytes, state, windowBodyEnd);
-            }
-
-            const dataStart = state.offset;
-            const instStart = dataStart + dataSectionLen;
-            const addrStart = instStart + instSectionLen;
-            const addrEnd = addrStart + addrSectionLen;
-
-            if (addrEnd > windowBodyEnd) {
-                throw new Error('VCDIFF window section bounds exceed delta length');
-            }
-
-            const rawData = patchBytes.subarray(dataStart, instStart);
-            const rawInst = patchBytes.subarray(instStart, addrStart);
-            const rawAddr = patchBytes.subarray(addrStart, addrEnd);
-
-            const dataBytes = (deltaIndicator & VCD_DATA_COMPRESS) !== 0
-                ? decompressSecondarySection(rawData, origDataLen)
-                : rawData;
-            const instBytes = (deltaIndicator & VCD_INST_COMPRESS) !== 0
-                ? decompressSecondarySection(rawInst, origInstLen)
-                : rawInst;
-            const addrBytes = (deltaIndicator & VCD_ADDR_COMPRESS) !== 0
-                ? decompressSecondarySection(rawAddr, origAddrLen)
-                : rawAddr;
-
-            let dataPtr = 0;
-            const instState = { offset: 0 };
-            const addrState = { offset: 0 };
-
-            const near = new Int32Array(sNear);
-            let nextSlot = 0;
-            const same = new Int32Array(sSame * 256);
-
-            function updateCache(addr) {
-                near[nextSlot] = addr;
-                nextSlot = (nextSlot + 1) % sNear;
-                same[addr % (sSame * 256)] = addr;
-            }
-
-            function decodeAddress(here, mode) {
-                let addr;
-                if (mode === VCD_SELF) {
-                    addr = decodeVcdiffInt(addrBytes, addrState, addrBytes.length);
-                } else if (mode === VCD_HERE) {
-                    addr = here - decodeVcdiffInt(addrBytes, addrState, addrBytes.length);
-                } else if (mode >= 2 && mode < 2 + sNear) {
-                    addr = near[mode - 2] + decodeVcdiffInt(addrBytes, addrState, addrBytes.length);
-                } else {
-                    const m = mode - (2 + sNear);
-                    if (addrState.offset >= addrBytes.length) {
-                        throw new Error('Unexpected EOF reading VCDIFF SAME address byte');
-                    }
-                    const b = addrBytes[addrState.offset++];
-                    addr = same[m * 256 + b];
-                }
-                updateCache(addr);
-                return addr;
-            }
-
-            let priorOutput = null;
-            if (hasTarget) {
-                priorOutput = new Uint8Array(totalOutputSize);
-                let off = 0;
-                for (let i = 0; i < outputChunks.length; i++) {
-                    priorOutput.set(outputChunks[i], off);
-                    off += outputChunks[i].length;
-                }
-                if (sourceSegmentPos + sourceSegmentLen > priorOutput.length) {
-                    throw new Error('VCDIFF target window exceeds already decoded output');
-                }
-            }
-
-            const targetWindow = new Uint8Array(targetWindowLen);
-            let targetPos = 0;
-
-            function executeOp(opType, opSize, opMode) {
-                if (opType === 0) return;
-
-                let size = opSize;
-                if (size === 0) {
-                    size = decodeVcdiffInt(instBytes, instState, instBytes.length);
-                }
-
-                if (targetPos + size > targetWindowLen) {
-                    throw new Error('VCDIFF instruction writes past target window');
-                }
-
-                if (opType === 1) {
-                    if (dataPtr + size > dataBytes.length) {
-                        throw new Error('VCDIFF ADD reads past data section');
-                    }
-                    targetWindow.set(dataBytes.subarray(dataPtr, dataPtr + size), targetPos);
-                    dataPtr += size;
-                    targetPos += size;
-                } else if (opType === 2) {
-                    if (dataPtr + 1 > dataBytes.length) {
-                        throw new Error('VCDIFF RUN reads past data section');
-                    }
-                    const fillByte = dataBytes[dataPtr++];
-                    targetWindow.fill(fillByte, targetPos, targetPos + size);
-                    targetPos += size;
-                } else if (opType === 3) {
-                    const here = sourceSegmentLen + targetPos;
-                    const addr = decodeAddress(here, opMode);
-                    if (addr < 0 || addr + size > sourceSegmentLen + targetPos) {
-                        throw new Error(`VCDIFF COPY address out of bounds (${addr})`);
-                    }
-
-                    for (let i = 0; i < size; i++) {
-                        const srcIdx = addr + i;
-                        if (srcIdx < sourceSegmentLen) {
-                            if (hasSource) {
-                                targetWindow[targetPos++] = romBytes[sourceSegmentPos + srcIdx];
-                            } else if (hasTarget) {
-                                targetWindow[targetPos++] = priorOutput[sourceSegmentPos + srcIdx];
-                            } else {
-                                throw new Error('VCDIFF COPY references source without source/target window');
-                            }
-                        } else {
-                            targetWindow[targetPos++] = targetWindow[srcIdx - sourceSegmentLen];
-                        }
-                    }
-                }
-            }
-
-            while (instState.offset < instBytes.length) {
-                const opcode = instBytes[instState.offset++];
-                const entry = codeTable[opcode];
-                executeOp(entry[0], entry[1], entry[2]);
-                executeOp(entry[3], entry[4], entry[5]);
-            }
-
-            if (targetPos !== targetWindowLen) {
-                throw new Error(
-                    `VCDIFF window size mismatch (decoded ${targetPos}, expected ${targetWindowLen})`
-                );
-            }
-
-            if (hasAdler) {
-                const expectedAdler = readU32BE(patchBytes, windowBodyEnd);
-                const actualAdler = adler32(targetWindow);
-                if (expectedAdler !== actualAdler) {
-                    throw new Error(
-                        `VCDIFF window Adler32 mismatch (expected ${expectedAdler.toString(16).padStart(8, '0')}, got ${actualAdler.toString(16).padStart(8, '0')})`
-                    );
-                }
-            }
-
-            outputChunks.push(targetWindow);
-            totalOutputSize += targetWindowLen;
-            windowCount++;
-            state.offset = deltaEnd;
-        }
-
-        const out = new Uint8Array(totalOutputSize);
-        let writeOffset = 0;
-        for (let i = 0; i < outputChunks.length; i++) {
-            out.set(outputChunks[i], writeOffset);
-            writeOffset += outputChunks[i].length;
-        }
-
-        return {
-            bytes: out,
-            info: `XDELTA/VCDIFF verified & applied (${windowCount} window${windowCount === 1 ? '' : 's'}, ${out.length} bytes)`
-        };
-    }
-
-    function downloadBytes(bytes, filename) {
+    function triggerSave(bytes, fileName) {
         const blob = new Blob([bytes], { type: 'application/octet-stream' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(href), 1000);
     }
 
-    function buildOutputName(romName, ext) {
-        const dotIdx = romName.lastIndexOf('.');
-        const base = dotIdx > 0 ? romName.slice(0, dotIdx) : romName;
-        const origExt = dotIdx > 0 ? romName.slice(dotIdx) : '.rom';
-        return `${base}.patched.${ext}${origExt}`;
+    function makeResultName(sourceName, tag) {
+        const dot = sourceName.lastIndexOf('.');
+        const stem = dot > 0 ? sourceName.slice(0, dot) : sourceName;
+        const suffix = dot > 0 ? sourceName.slice(dot) : '.bin';
+        return `${stem}.${tag}${suffix}`;
     }
 
-    applyBtn.addEventListener('click', async () => {
-        const romFile = romInput.files && romInput.files[0];
-        const patchFile = patchInput.files && patchInput.files[0];
+    runPatchButton.addEventListener('click', async () => {
+        const romItem = baseRomPicker.files && baseRomPicker.files[0];
+        const patchItem = patchFilePicker.files && patchFilePicker.files[0];
 
-        if (!romFile || !patchFile) {
-            statusEl.textContent = 'Select both a source ROM and a patch file.';
-            statusEl.className = 'p-2.5 rounded-xl bg-black/50 border border-rose-500/40 text-xs font-mono text-rose-300';
+        if (!romItem || !patchItem) {
+            feedbackBox.textContent = 'Choisis une ROM de base et un fichier patch.';
+            feedbackBox.className = 'p-2.5 rounded-xl bg-black/50 border border-rose-500/40 text-xs font-mono text-rose-300';
             return;
         }
 
         try {
-            const [romBuf, patchBuf] = await Promise.all([
-                romFile.arrayBuffer(),
-                patchFile.arrayBuffer(),
-            ]);
-            const romBytes = new Uint8Array(romBuf);
-            const patchBytes = new Uint8Array(patchBuf);
+            const [romRaw, patchRaw] = await Promise.all([romItem.arrayBuffer(), patchItem.arrayBuffer()]);
+            const romBytes = new Uint8Array(romRaw);
+            const patchBytes = new Uint8Array(patchRaw);
 
-            let fmt = formatSelect.value;
-            if (fmt === 'auto') {
-                fmt = detectFormat(patchFile.name, patchBytes);
+            let kind = modeSelector.value;
+            if (kind === 'auto') {
+                kind = guessPatchType(patchItem.name, patchBytes);
             }
 
-            let result;
-            if (fmt === 'ips') {
-                result = applyIps(romBytes, patchBytes);
-            } else if (fmt === 'bps') {
-                result = applyBps(romBytes, patchBytes);
-            } else if (fmt === 'ups') {
-                result = applyUps(romBytes, patchBytes);
-            } else if (fmt === 'aps') {
-                result = applyAps(romBytes, patchBytes);
-            } else if (fmt === 'xdelta') {
-                result = applyXdelta(romBytes, patchBytes);
-            } else {
-                throw new Error('Could not detect patch format (.ips, .bps, .ups, .aps, .xdelta)');
-            }
+            let built;
+            if (kind === 'ips') built = runIpsPatch(romBytes, patchBytes);
+            else if (kind === 'bps') built = runBpsPatch(romBytes, patchBytes);
+            else if (kind === 'ups') built = runUpsPatch(romBytes, patchBytes);
+            else if (kind === 'aps') built = runApsPatch(romBytes, patchBytes);
+            else if (kind === 'xdelta') built = runDeltaWindowPatch(romBytes, patchBytes);
+            else throw new Error('Format non reconnu (IPS, BPS, UPS, APS, XDELTA)');
 
-            const outName = buildOutputName(romFile.name, fmt);
-            downloadBytes(result.bytes, outName);
+            const outFileName = makeResultName(romItem.name, kind);
+            triggerSave(built.data, outFileName);
 
-            const outCrc = crc32(result.bytes).toString(16).padStart(8, '0');
-            metaEl.textContent = `CRC32: ${outCrc} • Output: ${outName}`;
-            statusEl.textContent = `${result.info} — downloaded.`;
-            statusEl.className =
-                'p-2.5 rounded-xl bg-black/50 border border-emerald-500/40 text-xs font-mono text-emerald-300';
+            const digest = hashCrc32(built.data).toString(16).padStart(8, '0');
+            summaryLine.textContent = `CRC32: ${digest} • Fichier: ${outFileName}`;
+            feedbackBox.textContent = `${built.summary} — téléchargement lancé.`;
+            feedbackBox.className = 'p-2.5 rounded-xl bg-black/50 border border-emerald-500/40 text-xs font-mono text-emerald-300';
         } catch (err) {
-            statusEl.textContent = `Error: ${err && err.message ? err.message : String(err)}`;
-            statusEl.className =
-                'p-2.5 rounded-xl bg-black/50 border border-rose-500/40 text-xs font-mono text-rose-300';
+            feedbackBox.textContent = `Échec : ${err && err.message ? err.message : String(err)}`;
+            feedbackBox.className = 'p-2.5 rounded-xl bg-black/50 border border-rose-500/40 text-xs font-mono text-rose-300';
         }
     });
 })();
