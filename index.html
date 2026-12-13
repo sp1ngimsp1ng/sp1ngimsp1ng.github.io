@@ -282,7 +282,7 @@
                             <button id="btn-b64-enc" type="button" class="px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-xs font-mono font-semibold text-white transition">B64 Encode</button>
                             <button id="btn-b64-dec" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono text-emerald-300 border border-emerald-500/25 transition">B64 Decode</button>
                             <button id="btn-hex-enc" type="button" class="px-2.5 py-1.5 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-xs font-mono font-semibold text-white transition">To Hex</button>
-                            <button id="btn-hex-dec" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono text-rose-300 border border-rose-500/25 transition">From Hex</button>
+                            <button id="btn-hex-dec" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono text-rose-300 border border-emerald-500/25 transition">From Hex</button>
                         </div>
 
                         <!-- Cipher Selector & Passphrase -->
@@ -389,7 +389,7 @@
                     </div>
                 </div>
 
-                <!-- Tool 4: ROM Patcher (.ips, .bps, .ups, .xdelta) (tool-patcher.js) -->
+                <!-- Tool 4: ROM Patcher (.ips, .bps, .ups, .aps, .xdelta) (tool-patcher.js) -->
                 <div class="p-5 rounded-2xl bg-pineDark/80 border border-emerald-500/20 flex flex-col justify-between space-y-4">
                     <div class="space-y-2.5">
                         <div class="flex items-center justify-between">
@@ -404,8 +404,8 @@
                         </div>
 
                         <div class="space-y-1">
-                            <label for="patch-file-input" class="block text-[10px] font-mono text-slate-400">Patch (.ips, .bps, .ups, .xdelta)</label>
-                            <input id="patch-file-input" type="file" accept=".ips,.bps,.ups,.xdelta,.vcdiff,.xdelta3"
+                            <label for="patch-file-input" class="block text-[10px] font-mono text-slate-400">Patch (.ips, .bps, .ups, .aps, .xdelta)</label>
+                            <input id="patch-file-input" type="file" accept=".ips,.bps,.ups,.aps,.xdelta,.vcdiff,.xdelta3,.xd3,.delta"
                                    class="w-full text-[11px] font-mono text-slate-300 file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border file:border-rose-500/30 file:text-[11px] file:font-mono file:bg-slate-800 file:text-rose-300 hover:file:bg-slate-700">
                         </div>
 
@@ -416,6 +416,7 @@
                                 <option value="ips">IPS</option>
                                 <option value="bps">BPS</option>
                                 <option value="ups">UPS</option>
+                                <option value="aps">APS</option>
                                 <option value="xdelta">XDELTA</option>
                             </select>
                         </div>
