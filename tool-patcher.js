@@ -324,21 +324,15 @@
     }
 
     function buildDefaultVcdiffCodeTable() {
-        // RFC 3284 Section 5.6 standard 256-entry instruction code table
-        // Entry: [type1, size1, mode1, type2, size2, mode2]
-        // Types: 0 = NOOP, 1 = ADD, 2 = RUN, 3 = COPY
         const table = new Array(256);
         let idx = 0;
 
-        // 0: RUN size 0
         table[idx++] = [2, 0, 0, 0, 0, 0];
 
-        // 1..18: ADD size 0..17
         for (let size = 0; size <= 17; size++) {
             table[idx++] = [1, size, 0, 0, 0, 0];
         }
 
-        // 19..162: COPY mode 0..8, size 0, 4..18
         for (let mode = 0; mode <= 8; mode++) {
             table[idx++] = [3, 0, mode, 0, 0, 0];
             for (let size = 4; size <= 18; size++) {
@@ -346,7 +340,6 @@
             }
         }
 
-        // 163..234: ADD size 1..4 + COPY mode 0..5, size 4..6
         for (let mode = 0; mode <= 5; mode++) {
             for (let addSize = 1; addSize <= 4; addSize++) {
                 for (let copySize = 4; copySize <= 6; copySize++) {
@@ -355,14 +348,12 @@
             }
         }
 
-        // 235..246: ADD size 1..4 + COPY mode 6..8, size 4
         for (let mode = 6; mode <= 8; mode++) {
             for (let addSize = 1; addSize <= 4; addSize++) {
                 table[idx++] = [1, addSize, 0, 3, 4, mode];
             }
         }
 
-        // 247..255: COPY mode 0..8, size 4 + ADD size 1
         for (let mode = 0; mode <= 8; mode++) {
             table[idx++] = [3, 4, mode, 1, 1, 0];
         }
@@ -447,6 +438,12 @@
                 throw new Error('Truncated VCDIFF window delta encoding');
             }
 
+            const hasAdler = (winIndicator & VCD_ADLER32) !== 0;
+            const windowBodyEnd = hasAdler ? deltaEnd - 4 : deltaEnd;
+            if (windowBodyEnd < deltaStart) {
+                throw new Error('Invalid VCDIFF delta encoding length with Adler32');
+            }
+
             const targetWindowLen = decodeVcdiffInt(patchBytes, state);
             const deltaIndicator = patchBytes[state.offset++];
             if (
@@ -459,18 +456,12 @@
             const instSectionLen = decodeVcdiffInt(patchBytes, state);
             const addrSectionLen = decodeVcdiffInt(patchBytes, state);
 
-            let expectedAdler = null;
-            if ((winIndicator & VCD_ADLER32) !== 0) {
-                expectedAdler = readU32BE(patchBytes, state.offset);
-                state.offset += 4;
-            }
-
             const dataStart = state.offset;
             const instStart = dataStart + dataSectionLen;
             const addrStart = instStart + instSectionLen;
             const addrEnd = addrStart + addrSectionLen;
 
-            if (addrEnd > deltaEnd) {
+            if (addrEnd > windowBodyEnd) {
                 throw new Error('VCDIFF window section bounds exceed delta length');
             }
 
@@ -478,7 +469,6 @@
             const instState = { offset: instStart };
             const addrState = { offset: addrStart };
 
-            // Near & Same caches per RFC 3284 Section 5.3
             const sNear = 4;
             const sSame = 3;
             const near = new Int32Array(sNear);
@@ -511,7 +501,6 @@
                 return addr;
             }
 
-            // Build prior output view if VCD_TARGET is referenced
             let priorOutput = null;
             if (hasTarget) {
                 priorOutput = new Uint8Array(totalOutputSize);
@@ -529,7 +518,7 @@
             let targetPos = 0;
 
             function executeOp(opType, opSize, opMode) {
-                if (opType === 0) return; // NOOP
+                if (opType === 0) return;
 
                 let size = opSize;
                 if (size === 0) {
@@ -541,7 +530,6 @@
                 }
 
                 if (opType === 1) {
-                    // ADD
                     if (dataPtr + size > instStart) {
                         throw new Error('VCDIFF ADD reads past data section');
                     }
@@ -549,7 +537,6 @@
                     dataPtr += size;
                     targetPos += size;
                 } else if (opType === 2) {
-                    // RUN
                     if (dataPtr + 1 > instStart) {
                         throw new Error('VCDIFF RUN reads past data section');
                     }
@@ -557,7 +544,6 @@
                     targetWindow.fill(fillByte, targetPos, targetPos + size);
                     targetPos += size;
                 } else if (opType === 3) {
-                    // COPY
                     const here = sourceSegmentLen + targetPos;
                     const addr = decodeAddress(here, opMode);
                     if (addr < 0 || addr + size > sourceSegmentLen + targetPos) {
@@ -594,7 +580,8 @@
                 );
             }
 
-            if (expectedAdler !== null) {
+            if (hasAdler) {
+                const expectedAdler = readU32BE(patchBytes, windowBodyEnd);
                 const actualAdler = adler32(targetWindow);
                 if (expectedAdler !== actualAdler) {
                     throw new Error(
